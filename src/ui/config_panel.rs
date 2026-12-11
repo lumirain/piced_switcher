@@ -31,102 +31,167 @@ impl Default for ConfigPanel {
 
 impl ConfigPanel {
     pub fn render(&mut self, ui: &mut Ui, manager: &mut ConfigManager) {
-        egui::SidePanel::left("profile-list")
-            .default_width(240.0)
-            .show_inside(ui, |ui| {
-                crate::ui::common::section(ui, "图床配置");
-                let profiles = manager.profiles().to_vec();
-                for profile in profiles {
-                    let label = if profile.is_default {
-                        format!("{} （默认）", profile.name)
-                    } else {
-                        profile.name.clone()
-                    };
-                    let selected = self.selected.as_deref() == Some(&profile.id);
-                    if ui.selectable_label(selected, label).clicked() {
-                        self.select(&profile, manager);
-                    }
-                }
-                ui.horizontal(|ui| {
-                    if crate::ui::common::secondary_button(ui, "新增") {
-                        let profile = manager.add_profile(PicedProfile {
-                            name: "新配置".to_string(),
-                            piced_type: PicedType::Github,
-                            ..Default::default()
-                        });
-                        self.select(&profile, manager);
-                    }
-                    if crate::ui::common::secondary_button(ui, "删除") {
-                        if let Some(id) = self.selected.clone() {
-                            let _ = manager.delete_profile(&id);
-                            self.selected = None;
-                        }
-                    }
-                });
-            });
+        let p = crate::ui::theme::Palette::of(ui);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(250.0);
+                {
+                    crate::ui::glass::card(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("图床配置")
+                                .size(16.5)
+                                .strong()
+                                .color(p.text),
+                        );
+                        ui.label(
+                            egui::RichText::new("选择左侧配置进行编辑")
+                                .size(11.5)
+                                .color(p.weak),
+                        );
+                        ui.add_space(8.0);
 
-        egui::CentralPanel::default().show_inside(ui, |ui| {
-            crate::ui::common::section(ui, "编辑配置");
-            if self.selected.is_none() {
-                ui.label("请选择或新增一个图床配置。");
-                return;
-            }
+                        let profiles = manager.profiles().to_vec();
+                        egui::ScrollArea::vertical()
+                            .max_height(300.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                for profile in profiles {
+                                    let label = if profile.is_default {
+                                        format!("{}（默认）", profile.name)
+                                    } else {
+                                        profile.name.clone()
+                                    };
+                                    let selected = self.selected.as_deref() == Some(&profile.id);
+                                    if crate::ui::glass::nav_item(
+                                        ui,
+                                        selected,
+                                        &profile.name,
+                                        if profile.is_default {
+                                            "默认"
+                                        } else {
+                                            profile.piced_type.label()
+                                        },
+                                    ) {
+                                        let _ = &label;
+                                        self.select(&profile, manager);
+                                    }
+                                }
+                            });
 
-            egui::Grid::new("profile-form")
-                .num_columns(2)
-                .spacing([10.0, 8.0])
-                .show(ui, |ui| {
-                    ui.label("名称");
-                    ui.text_edit_singleline(&mut self.editing_name);
-                    ui.end_row();
-
-                    ui.label("类型");
-                    egui::ComboBox::from_id_salt("piced-type")
-                        .selected_text(self.editing_type.label())
-                        .show_ui(ui, |ui| {
-                            for ty in PicedType::all() {
-                                ui.selectable_value(&mut self.editing_type, ty, ty.label());
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if crate::ui::glass::ghost_button(ui, "新增") {
+                                let profile = manager.add_profile(PicedProfile {
+                                    name: "新配置".to_string(),
+                                    piced_type: PicedType::Github,
+                                    ..Default::default()
+                                });
+                                self.select(&profile, manager);
+                            }
+                            if crate::ui::glass::ghost_button(ui, "删除") {
+                                if let Some(id) = self.selected.clone() {
+                                    let _ = manager.delete_profile(&id);
+                                    self.selected = None;
+                                }
                             }
                         });
-                    ui.end_row();
-
-                    ui.label("文件名模板");
-                    ui.text_edit_singleline(&mut self.editing_format);
-                    ui.end_row();
-
-                    ui.checkbox(&mut self.editing_default, "设为默认配置");
-                    ui.end_row();
-                });
-
-            ui.separator();
-            self.render_dynamic_fields(ui);
-
-            ui.horizontal(|ui| {
-                if crate::ui::common::primary_button(ui, "保存配置") {
-                    self.save(manager);
-                }
-                if crate::ui::common::secondary_button(ui, "测试连接") {
-                    self.test_connection(manager);
-                }
-                if crate::ui::common::secondary_button(ui, "文件名预览") {
-                    let preview = crate::util::path_name::format_filename(
-                        &self.editing_format,
-                        "SampleMarkdown",
-                        "example.png",
-                        b"preview",
-                    );
-                    self.message = Some((format!("预览：{preview}"), true));
+                    });
                 }
             });
 
-            if let Some((text, ok)) = &self.message {
-                let color = if *ok {
-                    egui::Color32::GREEN
-                } else {
-                    egui::Color32::RED
-                };
-                ui.label(egui::RichText::new(text).color(color));
-            }
+            ui.add_space(14.0);
+
+            ui.vertical(|ui| {
+                crate::ui::glass::card(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.label(
+                        egui::RichText::new("编辑配置")
+                            .size(16.5)
+                            .strong()
+                            .color(p.text),
+                    );
+                    ui.add_space(8.0);
+
+                    if self.selected.is_none() {
+                        crate::ui::glass::empty_hint(
+                            ui,
+                            "还没有选中配置",
+                            "在左侧选择已有配置，或点击「新增」创建",
+                        );
+                        return;
+                    }
+
+                    egui::Grid::new("profile-form")
+                        .num_columns(2)
+                        .spacing([14.0, 10.0])
+                        .show(ui, |ui| {
+                            ui.label("名称");
+                            ui.add_sized(
+                                [260.0, 28.0],
+                                egui::TextEdit::singleline(&mut self.editing_name),
+                            );
+                            ui.end_row();
+
+                            ui.label("类型");
+                            egui::ComboBox::from_id_salt("piced-type")
+                                .selected_text(self.editing_type.label())
+                                .width(240.0)
+                                .show_ui(ui, |ui| {
+                                    for ty in PicedType::all() {
+                                        ui.selectable_value(&mut self.editing_type, ty, ty.label());
+                                    }
+                                });
+                            ui.end_row();
+
+                            ui.label("文件名模板");
+                            ui.add_sized(
+                                [420.0, 28.0],
+                                egui::TextEdit::singleline(&mut self.editing_format),
+                            );
+                            ui.end_row();
+
+                            ui.label("");
+                            ui.checkbox(&mut self.editing_default, "设为默认配置");
+                            ui.end_row();
+                        });
+
+                    ui.add_space(10.0);
+
+                    crate::ui::glass::inset(ui, |ui| {
+                        self.render_dynamic_fields(ui);
+                    });
+
+                    ui.add_space(12.0);
+
+                    ui.horizontal(|ui| {
+                        if crate::ui::glass::primary_button(ui, "保存配置") {
+                            self.save(manager);
+                        }
+                        if crate::ui::glass::ghost_button(ui, "测试连接") {
+                            self.test_connection(manager);
+                        }
+                        if crate::ui::glass::ghost_button(ui, "文件名预览") {
+                            let preview = crate::util::path_name::format_filename(
+                                &self.editing_format,
+                                "SampleMarkdown",
+                                "example.png",
+                                b"preview",
+                            );
+                            self.message = Some((format!("预览：{preview}"), true));
+                        }
+                    });
+
+                    if let Some((text, ok)) = &self.message {
+                        let color = if *ok {
+                            egui::Color32::from_rgb(52, 199, 89)
+                        } else {
+                            egui::Color32::from_rgb(255, 96, 92)
+                        };
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(text).size(12.5).color(color));
+                    }
+                });
+            });
         });
     }
 

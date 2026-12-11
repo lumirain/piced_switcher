@@ -1,46 +1,77 @@
 use crate::markdown::MarkdownFile;
-use crate::ui::theme::status_color;
-use egui_extras::{Column, TableBuilder};
+use crate::ui::glass;
+use crate::ui::theme::{status_color, Palette};
+use egui::{Color32, Frame, Label, Margin, RichText, Rounding, Ui};
 
-pub fn show_files_table(ui: &mut egui::Ui, files: &[MarkdownFile]) {
-    TableBuilder::new(ui)
-        .column(Column::remainder().resizable(true))
-        .column(Column::exact(70.0).resizable(false))
-        .column(Column::exact(80.0).resizable(false))
-        .column(Column::remainder().resizable(true))
-        .header(24.0, |mut header| {
-            header.col(|ui| {
-                ui.strong("文件名");
-            });
-            header.col(|ui| {
-                ui.strong("图片数");
-            });
-            header.col(|ui| {
-                ui.strong("状态");
-            });
-            header.col(|ui| {
-                ui.strong("备注");
-            });
-        })
-        .body(|mut body| {
-            for file in files {
-                body.row(28.0, |mut row| {
-                    row.col(|ui| {
-                        ui.label(&file.file_name);
-                    });
-                    row.col(|ui| {
-                        ui.label(file.images.len().to_string());
-                    });
-                    row.col(|ui| {
-                        ui.label(
-                            egui::RichText::new(file.status.label())
-                                .color(status_color(&file.status)),
-                        );
-                    });
-                    row.col(|ui| {
-                        ui.label(&file.note);
-                    });
-                });
-            }
+pub fn show_files_table(ui: &mut Ui, files: &[MarkdownFile]) {
+    let p = Palette::of(ui);
+
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("文件名").size(11.0).color(p.weak));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new("备注").size(11.0).color(p.weak));
+            ui.add_space(24.0);
+            ui.label(RichText::new("状态").size(11.0).color(p.weak));
+            ui.add_space(16.0);
+            ui.label(RichText::new("图片").size(11.0).color(p.weak));
         });
+    });
+
+    ui.add_space(4.0);
+
+    for (index, file) in files.iter().enumerate() {
+        let fill = if index % 2 == 0 {
+            if p.dark {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 155)
+            }
+        } else {
+            Color32::TRANSPARENT
+        };
+
+        Frame::none()
+            .fill(fill)
+            .rounding(Rounding::same(12.0))
+            .inner_margin(Margin::symmetric(10.0, 7.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let name_width = (ui.available_width() - 330.0).max(140.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(name_width, 20.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.add(
+                                Label::new(RichText::new(&file.file_name).size(13.0)).truncate(),
+                            );
+                        },
+                    );
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(52.0, 20.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.label(
+                                RichText::new(file.images.len().to_string())
+                                    .size(12.5)
+                                    .color(p.weak),
+                            );
+                        },
+                    );
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(78.0, 20.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            glass::pill(
+                                ui,
+                                file.status.label(),
+                                status_color(&file.status, p.dark),
+                            );
+                        },
+                    );
+                    ui.add(
+                        Label::new(RichText::new(&file.note).size(12.0).color(p.weak)).truncate(),
+                    );
+                });
+            });
+    }
 }

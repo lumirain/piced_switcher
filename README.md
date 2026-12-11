@@ -10,11 +10,25 @@ Markdown 图床切换器桌面端，Rust + eframe/egui 重构版本，支持网�
 - 管理 GitHub、Gitee、GitLab、EasyImage、通用 API 五类图床配置；
 - 并发上传、进度展示、任务取消、连接测试、文件名模板预览；
 - 自动读取旧版 `~/.piced-switcher-desktop/config.json` 并迁移配置；
-- 支持浅色 / 暗色界面切换。
+- 浅色 / 暗色双主题，液态玻璃（Liquid Glass）界面：渐变光晕背景 + 半透明毛玻璃卡片。
+
+## 界面预览
+
+暗色主题：
+
+![暗色主题](docs/screenshots/dark.png)
+
+浅色主题：
+
+![浅色主题](docs/screenshots/light.png)
+
+图床配置页：
+
+![配置](docs/screenshots/config.png)
 
 ## 界面流程
 
-1. 在左侧导航选择转换模式；
+1. 在左侧胶囊导航选择转换模式；
 2. 点击“添加 Markdown”选择文件，或“添加目录”批量导入当前目录下的 `.md` 文件；
 3. 选择目标图床配置；本地 → 图床模式下补充本地图片目录；网络 → 本地模式下选择输出目录；
 4. 点击开始按钮，等待进度与日志更新；必要时可取消任务；

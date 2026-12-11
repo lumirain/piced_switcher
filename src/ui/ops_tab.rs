@@ -2,7 +2,9 @@ use crate::config::ConfigManager;
 use crate::markdown::MarkdownFile;
 use crate::tasks::runner::ManagerSnapshot;
 use crate::tasks::{runner, SharedTaskState, TaskEvent};
-use egui::Ui;
+use crate::ui::glass;
+use crate::ui::theme::Palette;
+use egui::{RichText, Ui};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,13 +15,32 @@ pub enum OpsMode {
 }
 
 impl OpsMode {
+    pub fn title(self) -> &'static str {
+        match self {
+            OpsMode::RemoteToPiced => "网络 → 图床",
+            OpsMode::LocalToPiced => "本地 → 图床",
+            OpsMode::RemoteToLocal => "网络 → 本地",
+        }
+    }
+
     pub fn description(self) -> &'static str {
         match self {
-            OpsMode::RemoteToPiced => "将 Markdown 中的网络图片上传到目标图床，并替换链接。",
-            OpsMode::LocalToPiced => {
-                "将本地图片上传到目标图床，并把 Markdown 中的本地路径替换为新链接。"
+            OpsMode::RemoteToPiced => {
+                "把 Markdown 里的网络图片上传到目标图床，并原地替换为新的图片链接。"
             }
-            OpsMode::RemoteToLocal => "将网络图片下载到本地目录，并替换为相对路径引用。",
+            OpsMode::LocalToPiced => {
+                "把本地图片上传到目标图床，并把 Markdown 中的本地路径替换为图床链接。"
+            }
+            OpsMode::RemoteToLocal => {
+                "把网络图片下载到本地目录，并把 Markdown 中的链接替换为相对路径。"
+            }
+        }
+    }
+
+    fn action_label(self) -> &'static str {
+        match self {
+            OpsMode::RemoteToPiced | OpsMode::LocalToPiced => "开始上传",
+            OpsMode::RemoteToLocal => "开始下载",
         }
     }
 }
@@ -55,104 +76,204 @@ impl Default for OpsTab {
 impl OpsTab {
     pub fn render(&mut self, ui: &mut Ui, manager: &mut ConfigManager, mode: OpsMode) {
         self.mode = mode;
-        ui.label(egui::RichText::new(mode.description()).weak());
+        let p = Palette::of(ui);
 
-        ui.horizontal(|ui| {
-            if ui.button("添加 Markdown").clicked() {
-                self.pick_files();
-            }
-            if ui.button("添加目录").clicked() {
-                self.pick_directory();
-            }
-            if ui.button("清空列表").clicked() {
-                self.files.clear();
+        // ---------- 任务配置卡 ----------
+        glass::card(ui, |ui| {
+            ui.label(
+                RichText::new(mode.title())
+                    .size(17.5)
+                    .strong()
+                    .color(p.text),
+            );
+            ui.add_space(2.0);
+            ui.label(RichText::new(mode.description()).size(12.0).color(p.weak));
+
+            ui.add_space(12.0);
+
+            ui.horizontal_wrapped(|ui| {
+                if glass::primary_button(ui, "添加 Markdown") {
+                    self.pick_files();
+                }
+                if glass::ghost_button(ui, "添加目录") {
+                    self.pick_directory();
+                }
+                if glass::ghost_button(ui, "清空列表") {
+                    self.files.clear();
+                    self.progress = (0, 0);
+                }
+                ui.add_space(6.0);
+                glass::pill(ui, &format!("{} 个文件", self.files.len()), p.accent);
+            });
+
+            ui.add_space(10.0);
+
+            match mode {
+                OpsMode::RemoteToLocal => {
+                    self.directory_row(ui, "输出目录", true);
+                }
+                _ => {
+                    self.profile_row(ui, manager);
+                    if mode == OpsMode::LocalToPiced {
+                        self.directory_row(ui, "本地图片目录", false);
+                    }
+                }
             }
         });
 
-        if self.mode == OpsMode::LocalToPiced {
-            ui.horizontal(|ui| {
-                ui.label("本地图片目录：");
-                if let Some(dir) = &self.image_dir {
-                    ui.label(dir.to_string_lossy());
-                }
-                if ui.button("选择图片目录").clicked() {
-                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                        self.image_dir = Some(dir);
-                    }
-                }
-            });
-        }
+        ui.add_space(14.0);
 
-        if self.mode != OpsMode::RemoteToLocal {
+        // ---------- 文件列表卡 ----------
+        glass::card(ui, |ui| {
+            glass::title(ui, "文件列表", Some("Markdown 文件与图片统计"));
+            ui.add_space(8.0);
+            if self.files.is_empty() {
+                glass::empty_hint(
+                    ui,
+                    "还没有添加 Markdown 文件",
+                    "点击上方「添加 Markdown」或「添加目录」开始",
+                );
+            } else {
+                egui::ScrollArea::vertical()
+                    .max_height(248.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        crate::ui::files_table::show_files_table(ui, &self.files);
+                    });
+            }
+        });
+
+        ui.add_space(14.0);
+
+        // ---------- 执行与日志卡 ----------
+        glass::card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("目标配置：");
-                let profiles = manager.profiles().to_vec();
-                egui::ComboBox::from_id_salt("target-profile")
-                    .selected_text(self.selected_profile_label(manager))
-                    .show_ui(ui, |ui| {
-                        for profile in profiles {
-                            ui.selectable_value(
-                                &mut self.profile_id,
-                                Some(profile.id.clone()),
-                                profile.name,
+                ui.label(RichText::new("任务").size(16.5).strong().color(p.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.running {
+                        if glass::danger_button(ui, "取消任务") {
+                            if let Some(state) = &self.state {
+                                let state = state.clone();
+                                tokio::spawn(async move { state.cancel().await });
+                            }
+                        }
+                    } else if glass::primary_button(ui, mode.action_label()) {
+                        self.start(manager);
+                    }
+                    if !self.running && glass::ghost_button(ui, "导出 Markdown") {
+                        self.export(manager);
+                    }
+                });
+            });
+
+            ui.add_space(10.0);
+
+            let total = self.progress.1.max(self.files.len());
+            let done = self.progress.0.min(total);
+            let ratio = if total == 0 {
+                0.0
+            } else {
+                done as f32 / total as f32
+            };
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [46.0, 16.0],
+                    egui::Label::new(
+                        RichText::new(format!("{:.0}%", ratio * 100.0))
+                            .size(12.0)
+                            .color(p.weak),
+                    ),
+                );
+                glass::progress_bar(ui, ratio, p.dark);
+                ui.label(
+                    RichText::new(format!("{done} / {total}"))
+                        .size(12.0)
+                        .color(p.weak),
+                );
+            });
+
+            ui.add_space(10.0);
+
+            glass::inset(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(112.0)
+                    .stick_to_bottom(true)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if self.logs.is_empty() {
+                            ui.label(
+                                RichText::new("日志会实时显示在这里。")
+                                    .size(12.0)
+                                    .color(p.weak),
                             );
+                        }
+                        for log in &self.logs {
+                            ui.label(RichText::new(log).size(12.0).color(p.weak));
                         }
                     });
             });
-        } else {
-            ui.horizontal(|ui| {
-                ui.label("输出目录：");
-                if let Some(dir) = &self.output_dir {
-                    ui.label(dir.to_string_lossy());
-                }
-                if ui.button("选择输出目录").clicked() {
-                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                        self.output_dir = Some(dir);
-                    }
-                }
-            });
-        }
-
-        crate::ui::files_table::show_files_table(ui, &self.files);
-
-        ui.horizontal(|ui| {
-            let start = match self.mode {
-                OpsMode::RemoteToPiced => "开始上传",
-                OpsMode::LocalToPiced => "上传本地图片",
-                OpsMode::RemoteToLocal => "下载到本地",
-            };
-            if !self.running && crate::ui::common::primary_button(ui, start) {
-                self.start(manager);
-            }
-            if self.running && ui.button("取消").clicked() {
-                if let Some(state) = &self.state {
-                    tokio::spawn({
-                        let state = state.clone();
-                        async move { state.cancel().await }
-                    });
-                }
-            }
-            if !self.running && ui.button("导出 Markdown").clicked() {
-                self.export(manager);
-            }
         });
 
-        ui.add(
-            egui::ProgressBar::new(self.progress.0 as f32 / self.progress.1.max(1) as f32)
-                .show_percentage()
-                .animate(self.running),
-        );
-
-        ui.label("日志");
-        egui::ScrollArea::vertical()
-            .max_height(160.0)
-            .show(ui, |ui| {
-                for log in &self.logs {
-                    ui.label(log);
-                }
-            });
-
         self.poll_events();
+    }
+
+    fn profile_row(&mut self, ui: &mut Ui, manager: &ConfigManager) {
+        let p = Palette::of(ui);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("目标图床").size(12.5).color(p.weak));
+            let profiles = manager.profiles().to_vec();
+            egui::ComboBox::from_id_salt("target-profile")
+                .selected_text(self.selected_profile_label(manager))
+                .width(240.0)
+                .show_ui(ui, |ui| {
+                    for profile in profiles {
+                        ui.selectable_value(
+                            &mut self.profile_id,
+                            Some(profile.id.clone()),
+                            profile.name,
+                        );
+                    }
+                });
+            if let Some(profile) = self
+                .profile_id
+                .as_ref()
+                .and_then(|id| manager.get_profile(id))
+            {
+                glass::pill(ui, profile.piced_type.label(), p.accent);
+            }
+        });
+    }
+
+    fn directory_row(&mut self, ui: &mut Ui, label: &str, is_output: bool) {
+        let p = Palette::of(ui);
+        let current = if is_output {
+            self.output_dir.clone()
+        } else {
+            self.image_dir.clone()
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(label).size(12.5).color(p.weak));
+            ui.add_space(2.0);
+            let text = current
+                .as_ref()
+                .map(|dir| dir.to_string_lossy().to_string())
+                .unwrap_or_else(|| "未选择".to_string());
+            glass::inset(ui, |ui| {
+                ui.add_sized(
+                    [ui.available_width().min(420.0), 16.0],
+                    egui::Label::new(RichText::new(text).size(12.0).color(p.weak)).truncate(),
+                );
+            });
+            if glass::ghost_button(ui, "选择目录") {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    if is_output {
+                        self.output_dir = Some(dir);
+                    } else {
+                        self.image_dir = Some(dir);
+                    }
+                }
+            }
+        });
     }
 
     fn selected_profile_label(&self, manager: &ConfigManager) -> String {
