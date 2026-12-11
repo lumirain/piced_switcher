@@ -580,10 +580,16 @@ impl OpsTab {
             match event {
                 TaskEvent::Log(text) => self.logs.push(text),
                 TaskEvent::Progress { current, total } => self.progress = (current, total),
-                TaskEvent::FileUpdated(index, content, note) => {
+                TaskEvent::FileUpdated {
+                    index,
+                    content,
+                    note,
+                    status,
+                } => {
                     if let Some(file) = self.files.get_mut(index) {
                         file.converted_content = content;
                         file.note = note;
+                        file.status = status;
                     }
                 }
                 TaskEvent::Finished => self.running = false,

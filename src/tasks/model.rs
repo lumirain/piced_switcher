@@ -5,8 +5,16 @@ use tokio::sync::Mutex;
 #[derive(Debug, Clone)]
 pub enum TaskEvent {
     Log(String),
-    FileUpdated(usize, String, String),
-    Progress { current: usize, total: usize },
+    FileUpdated {
+        index: usize,
+        content: String,
+        note: String,
+        status: crate::markdown::FileStatus,
+    },
+    Progress {
+        current: usize,
+        total: usize,
+    },
     Finished,
     Failed(String),
 }

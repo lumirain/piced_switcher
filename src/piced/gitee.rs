@@ -1,5 +1,5 @@
 use crate::error::AppError;
-use crate::piced::uploader::{UploadResult, Uploader};
+use crate::piced::uploader::{remote_path_from_url, UploadResult, Uploader};
 use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -125,5 +125,40 @@ impl Uploader for GiteeUploader {
             url: download_url,
             remote_path: object_path,
         })
+    }
+
+    fn supports_delete(&self) -> bool {
+        true
+    }
+
+    async fn delete(&self, image_url: &str) -> Result<(), AppError> {
+        let object_path = remote_path_from_url(image_url, &self.branch)
+            .ok_or_else(|| AppError::Upload(format!("无法从链接解析仓库路径：{image_url}")))?;
+        let api_url = format!(
+            "https://gitee.com/api/v5/repos/{}/contents/{}",
+            self.repository,
+            urlencoding::encode(&object_path)
+        );
+        let sha = self
+            .file_sha(&object_path)
+            .await
+            .ok_or_else(|| AppError::Upload(format!("远端文件不存在：{object_path}")))?;
+        let mut payload = json!({
+            "message": format!("delete {object_path}"),
+            "sha": sha,
+            "branch": self.branch,
+        });
+        if !self.token.is_empty() {
+            payload["access_token"] = json!(self.token);
+        }
+        let response = self.client.delete(&api_url).json(&payload).send().await?;
+        if response.status().as_u16() >= 400 {
+            let text = response.text().await.unwrap_or_default();
+            return Err(AppError::Upload(format!(
+                "Gitee 删除失败：{}",
+                text.chars().take(200).collect::<String>()
+            )));
+        }
+        Ok(())
     }
 }

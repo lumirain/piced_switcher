@@ -481,6 +481,18 @@ fn fields_for_type(ty: PicedType) -> Vec<FieldDef> {
                 en: "Extra headers",
                 secret: false,
             },
+            FieldDef {
+                key: "delete_url",
+                zh: "删除接口地址",
+                en: "Delete endpoint",
+                secret: false,
+            },
+            FieldDef {
+                key: "delete_method",
+                zh: "删除方法",
+                en: "Delete method",
+                secret: false,
+            },
             concurrency,
         ],
     }

@@ -11,6 +11,8 @@ pub struct GenericUploader {
     file_field: String,
     url_json_path: String,
     extra_headers: String,
+    delete_url: String,
+    delete_method: String,
     client: Client,
 }
 
@@ -34,6 +36,12 @@ impl GenericUploader {
                 .unwrap_or_else(|| "file".to_string()),
             url_json_path: config.get("url_json_path").cloned().unwrap_or_default(),
             extra_headers: config.get("extra_headers").cloned().unwrap_or_default(),
+            delete_url: config.get("delete_url").cloned().unwrap_or_default(),
+            delete_method: config
+                .get("delete_method")
+                .cloned()
+                .unwrap_or_else(|| "DELETE".to_string())
+                .to_uppercase(),
             client: Client::new(),
         })
     }
@@ -140,5 +148,43 @@ impl Uploader for GenericUploader {
                 .unwrap_or(remote_filename)
                 .to_string(),
         })
+    }
+
+    fn supports_delete(&self) -> bool {
+        !self.delete_url.trim().is_empty()
+    }
+
+    /// 通用 API 删除：支持 `{url}` / `{path}` / `{filename}` 占位符。
+    async fn delete(&self, image_url: &str) -> Result<(), AppError> {
+        if !self.supports_delete() {
+            return Err(AppError::Config(
+                "通用 API 未配置删除接口（delete_url）".to_string(),
+            ));
+        }
+        let path = url::Url::parse(image_url)
+            .map(|u| u.path().trim_start_matches('/').to_string())
+            .unwrap_or_default();
+        let filename = path.split('/').next_back().unwrap_or("").to_string();
+        let target = self
+            .delete_url
+            .replace("{url}", image_url)
+            .replace("{path}", &path)
+            .replace("{filename}", &filename);
+        let headers = self.build_headers()?;
+        let request = match self.delete_method.as_str() {
+            "GET" => self.client.get(&target),
+            "POST" => self.client.post(&target),
+            "PUT" => self.client.put(&target),
+            _ => self.client.delete(&target),
+        };
+        let response = request.headers(headers).send().await?;
+        if response.status().as_u16() >= 400 {
+            let text = response.text().await.unwrap_or_default();
+            return Err(AppError::Upload(format!(
+                "通用 API 删除失败：{}",
+                text.chars().take(200).collect::<String>()
+            )));
+        }
+        Ok(())
     }
 }

@@ -3,6 +3,7 @@ use crate::i18n::{t, Lang};
 use crate::ui::config_panel::ConfigPanel;
 use crate::ui::glass::{self, IconKind};
 use crate::ui::ops_tab::{OpsMode, OpsTab};
+use crate::ui::refresh_tab::RefreshTab;
 use crate::ui::theme::{apply_theme, Palette};
 use egui::{CentralPanel, Frame, Margin, RichText, SidePanel, TopBottomPanel};
 
@@ -12,12 +13,14 @@ enum Tab {
     RemoteToPiced,
     LocalToPiced,
     RemoteToLocal,
+    Refresh,
     Config,
 }
 
 pub struct PicedApp {
     pub manager: ConfigManager,
     pub ops: OpsTab,
+    pub refresh: RefreshTab,
     pub config: ConfigPanel,
     tab: Tab,
     dark_mode: bool,
@@ -33,6 +36,7 @@ impl PicedApp {
         Self {
             manager,
             ops: OpsTab::default(),
+            refresh: RefreshTab::default(),
             config: ConfigPanel::default(),
             tab: Tab::default(),
             dark_mode,
@@ -171,6 +175,25 @@ impl PicedApp {
                     ui.add_space(8.0);
 
                     ui.label(
+                        RichText::new(t(lang, "工具", "TOOLS"))
+                            .size(10.5)
+                            .color(p.weak),
+                    );
+                    ui.add_space(2.0);
+                    if glass::nav_item(
+                        ui,
+                        self.tab == Tab::Refresh,
+                        t(lang, "链接整理", "Refresh links"),
+                        t(lang, "旧图转存与清理", "Migrate and clean up"),
+                    ) {
+                        self.tab = Tab::Refresh;
+                    }
+
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+
+                    ui.label(
                         RichText::new(t(lang, "设置", "SETTINGS"))
                             .size(10.5)
                             .color(p.weak),
@@ -224,6 +247,7 @@ impl eframe::App for PicedApp {
                     self.ops
                         .render(ui, &mut self.manager, OpsMode::RemoteToLocal, self.lang)
                 }
+                Tab::Refresh => self.refresh.render(ui, &mut self.manager, self.lang),
                 Tab::Config => self.config.render(ui, &mut self.manager, self.lang),
             });
     }

@@ -60,6 +60,18 @@ impl PicedType {
         })
     }
 
+    /// 与 Markdown 解析出的图床键（detect_piced）对应，用于判断图片是否来自同一图床。
+    pub fn host_key(self) -> &'static str {
+        match self {
+            Self::Github => "github",
+            Self::Gitee => "gitee",
+            Self::Gitlab => "gitlab",
+            Self::Easyimage => "easyimage",
+            // 通用 API 面对的是自建/未知图床，解析结果记为 other。
+            Self::Generic => "other",
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Github => "github",

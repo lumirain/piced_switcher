@@ -1,5 +1,5 @@
 use crate::error::AppError;
-use crate::piced::uploader::{UploadResult, Uploader};
+use crate::piced::uploader::{remote_path_from_url, UploadResult, Uploader};
 use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -127,6 +127,39 @@ impl Uploader for GitlabUploader {
             .await?;
         if response.status().as_u16() >= 400 {
             return Err(AppError::Upload("GitLab 连接测试失败".to_string()));
+        }
+        Ok(())
+    }
+
+    fn supports_delete(&self) -> bool {
+        true
+    }
+
+    async fn delete(&self, image_url: &str) -> Result<(), AppError> {
+        let file_path = remote_path_from_url(image_url, &self.branch)
+            .ok_or_else(|| AppError::Upload(format!("无法从链接解析仓库路径：{image_url}")))?;
+        let url = format!(
+            "{}/api/v4/projects/{}/repository/files/{}",
+            self.base_url,
+            self.project_id,
+            urlencoding::encode(&file_path)
+        );
+        let response = self
+            .client
+            .delete(&url)
+            .query(&[
+                ("branch", self.branch.as_str()),
+                ("commit_message", "delete image"),
+            ])
+            .header("PRIVATE-TOKEN", &self.token)
+            .send()
+            .await?;
+        if response.status().as_u16() >= 400 {
+            let text = response.text().await.unwrap_or_default();
+            return Err(AppError::Upload(format!(
+                "GitLab 删除失败：{}",
+                text.chars().take(200).collect::<String>()
+            )));
         }
         Ok(())
     }

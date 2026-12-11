@@ -7,6 +7,7 @@ Markdown 图床切换器桌面端，Rust + eframe/egui 重构版本，支持网�
 - **网络 → 图床**：上传 Markdown 中的网络图片到目标图床，并替换 Markdown 链接；
 - **本地 → 图床**：上传本地图片到目标图床，并把 Markdown 中的本地路径替换为新链接；
 - **网络 → 本地**：下载网络图片到本地目录，并替换为相对路径引用；
+- **链接整理**：统计 Markdown 里本地图片与网络图片的数量、网络图片来自哪个图床；一键把旧图床图片下载回来、与本地图片一起重新上传到同一图床，并删除旧图，避免图床上留下两份；
 - 管理 GitHub、Gitee、GitLab、EasyImage、通用 API 五类图床配置；
 - 并发上传、进度展示、任务取消、连接测试、文件名模板预览；
 - 自动读取旧版 `~/.piced-switcher-desktop/config.json` 并迁移配置；
@@ -27,6 +28,10 @@ Markdown 图床切换器桌面端，Rust + eframe/egui 重构版本，支持网�
 
 ![配置](docs/screenshots/config.png)
 
+链接整理页：
+
+![链接整理](docs/screenshots/refresh.png)
+
 ## 界面流程
 
 1. 在左侧胶囊导航选择转换模式；
@@ -34,6 +39,13 @@ Markdown 图床切换器桌面端，Rust + eframe/egui 重构版本，支持网�
 3. 选择目标图床配置；本地 → 图床模式下补充本地图片目录；网络 → 本地模式下选择输出目录；
 4. 点击开始按钮，等待进度与日志更新；必要时可取消任务；
 5. 转换完成后导出 Markdown，导出结果保留原文件路径结构。
+
+链接整理（工具 → 链接整理）流程：
+
+1. 添加 Markdown 文件或目录，界面自动统计「本地 / 网络」图片数量，并按图床分组（GitHub / Gitee / GitLab / EasyImage / 其他）；
+2. 选择目标图床配置（默认按图片来源自动匹配同类型配置），必要时指定本地图片目录；
+3. 点击“更新图片路径”：旧图床图片先下载，再与本地图片一起重新上传；链接替换完成后删除旧图；
+4. 若新图与旧图落在同一路径（模板相同），会直接覆盖、无需删除；图床没有删除接口时会在备注中提示手动清理。
 
 ## 支持的图床
 
@@ -43,7 +55,9 @@ Markdown 图床切换器桌面端，Rust + eframe/egui 重构版本，支持网�
 | Gitee | repository、branch、token、storage_path、concurrency |
 | GitLab | project_id、branch、token、base_url、storage_path、concurrency |
 | EasyImage | api_url、token、concurrency |
-| 通用 API | api_url、method、token、file_field、url_json_path、extra_headers、concurrency |
+| 通用 API | api_url、method、token、file_field、url_json_path、extra_headers、delete_url、delete_method、concurrency |
+
+通用 API 的删除接口 `delete_url` 支持占位符 `{url}`（原始图片链接）、`{path}`（链接路径）、`{filename}`（文件名），`delete_method` 支持 `DELETE` / `POST` / `GET` / `PUT`；留空表示不支持删除，链接整理时会提示手动清理旧图。
 
 ## 文件名模板
 
@@ -108,4 +122,6 @@ GitHub Actions 会在 `main` 分支或 Tag 推送时构建：
 - Markdown 图片提取、URL 替换与图床来源识别；
 - 本地引用规范化、本地 / 网络 / Data URL 分类；
 - 文件名模板、扩展名与 URL 文件名提取；
-- 旧版配置解析、默认值合并与密钥字段合并。
+- 旧版配置解析、默认值合并与密钥字段合并；
+- 本地 / 网络图片计数与按图床分组的来源统计；
+- 图床图片链接到仓库内路径的解析（用于删除旧图）。

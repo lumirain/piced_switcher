@@ -72,6 +72,69 @@ impl MarkdownFile {
     }
 
     pub fn remote_image_count(&self) -> usize {
-        self.images.len() - self.local_image_count()
+        self.images
+            .iter()
+            .filter(|i| i.url.trim().to_lowercase().starts_with("http"))
+            .count()
+    }
+
+    /// 远端图片按图床分组统计，数量多的排前面。
+    pub fn remote_host_counts(&self) -> Vec<(String, usize)> {
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        for image in &self.images {
+            if !image.url.trim().to_lowercase().starts_with("http") {
+                continue;
+            }
+            match counts.iter_mut().find(|(host, _)| host == &image.piced) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((image.piced.clone(), 1)),
+            }
+        }
+        counts.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+        counts
+    }
+
+    /// 当全部远端图片都来自同一图床时返回该图床键。
+    pub fn uniform_remote_host(&self) -> Option<String> {
+        let counts = self.remote_host_counts();
+        if counts.len() == 1 {
+            Some(counts[0].0.clone())
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MarkdownFile;
+
+    fn file(content: &str) -> MarkdownFile {
+        MarkdownFile::from_path("demo.md", content.to_string())
+    }
+
+    #[test]
+    fn counts_local_and_remote_images_by_host() {
+        let doc = file(
+            "![a](images/a.png)\n\
+             ![b](https://raw.githubusercontent.com/o/r/main/a.png)\n\
+             ![c](https://raw.githubusercontent.com/o/r/main/b.png)\n\
+             ![d](https://gitee.com/o/r/raw/master/c.png)",
+        );
+        assert_eq!(doc.local_image_count(), 1);
+        assert_eq!(doc.remote_image_count(), 3);
+        let counts = doc.remote_host_counts();
+        assert_eq!(counts[0], ("github".to_string(), 2));
+        assert_eq!(counts[1], ("gitee".to_string(), 1));
+        // 多个图床时无法判定唯一来源
+        assert_eq!(doc.uniform_remote_host(), None);
+    }
+
+    #[test]
+    fn detects_single_remote_host() {
+        let doc = file("![a](images/a.png)\n![b](https://gitee.com/o/r/raw/master/c.png)");
+        assert_eq!(doc.uniform_remote_host().as_deref(), Some("gitee"));
+        assert_eq!(doc.local_image_count(), 1);
+        assert_eq!(doc.remote_image_count(), 1);
     }
 }

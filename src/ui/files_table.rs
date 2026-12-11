@@ -52,6 +52,7 @@ pub fn show_files_table(ui: &mut Ui, files: &[MarkdownFile], lang: crate::i18n::
             .rounding(Rounding::same(12.0))
             .inner_margin(Margin::symmetric(10.0, 7.0))
             .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let name_width = (ui.available_width() - 330.0).max(140.0);
                     ui.allocate_ui_with_layout(

@@ -1,5 +1,5 @@
 use crate::error::AppError;
-use crate::piced::uploader::{UploadResult, Uploader};
+use crate::piced::uploader::{remote_path_from_url, UploadResult, Uploader};
 use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -142,5 +142,52 @@ impl Uploader for GithubUploader {
     fn exists(&self, remote_filename: &str) -> bool {
         self.sha_cache
             .contains_key(&self.object_path(remote_filename))
+    }
+
+    fn supports_delete(&self) -> bool {
+        true
+    }
+
+    /// 删除远端图片：先查 sha，再调用 Contents API 删除。
+    async fn delete(&self, image_url: &str) -> Result<(), AppError> {
+        let object_path = remote_path_from_url(image_url, &self.branch)
+            .ok_or_else(|| AppError::Upload(format!("无法从链接解析仓库路径：{image_url}")))?;
+        let api_url = format!(
+            "https://api.github.com/repos/{}/contents/{}",
+            self.repository,
+            urlencoding::encode(&object_path)
+        );
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("Accept", "application/vnd.github+json".parse().unwrap());
+        headers.insert("Content-Type", "application/json".parse().unwrap());
+        if !self.token.is_empty() {
+            headers.insert(
+                "Authorization",
+                format!("Bearer {}", self.token).parse().unwrap(),
+            );
+        }
+        let sha = self
+            .file_sha(&object_path, &headers)
+            .await
+            .ok_or_else(|| AppError::Upload(format!("远端文件不存在：{object_path}")))?;
+        let response = self
+            .client
+            .delete(&api_url)
+            .headers(headers)
+            .json(&json!({
+                "message": format!("delete {object_path}"),
+                "sha": sha,
+                "branch": self.branch,
+            }))
+            .send()
+            .await?;
+        if response.status().as_u16() >= 400 {
+            let text = response.text().await.unwrap_or_default();
+            return Err(AppError::Upload(format!(
+                "GitHub 删除失败：{}",
+                text.chars().take(200).collect::<String>()
+            )));
+        }
+        Ok(())
     }
 }

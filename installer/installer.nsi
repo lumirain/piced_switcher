@@ -8,7 +8,7 @@ ManifestDPIAware true
 
 !define APP_NAME "Piced Switcher"
 !define APP_EXE "piced-switcher.exe"
-!define APP_VERSION "0.1.3"
+!define APP_VERSION "0.2.0"
 !define APP_PUBLISHER "lumirain"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\piced-switcher"
 
@@ -23,7 +23,7 @@ SetCompressor /SOLID lzma
 BrandingText "${APP_NAME} ${APP_VERSION}"
 
 ; ---- 版本信息（安装包文件属性） ----
-VIProductVersion "0.1.3.0"
+VIProductVersion "0.2.0.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "FileDescription" "Markdown 图床切换器 / Markdown image host switcher"
 VIAddVersionKey "CompanyName" "${APP_PUBLISHER}"
