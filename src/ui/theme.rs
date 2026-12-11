@@ -1,17 +1,28 @@
 use egui::{Color32, Stroke, Style, Visuals};
 
-pub fn apply_theme(ctx: &egui::Context) {
-    let mut visuals = if ctx.style().visuals.dark_mode {
+pub fn apply_theme(ctx: &egui::Context, dark_mode: bool) {
+    let mut visuals = if dark_mode {
         Visuals::dark()
     } else {
         Visuals::light()
     };
 
-    visuals.override_text_color = Some(Color32::from_rgb(34, 38, 46));
-    visuals.widgets.noninteractive.bg_stroke =
-        Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240));
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(59, 130, 246));
-    visuals.widgets.active.bg_stroke = Stroke::new(1.2_f32, Color32::from_rgb(37, 99, 235));
+    let text = if dark_mode {
+        Color32::from_rgb(226, 232, 240)
+    } else {
+        Color32::from_rgb(34, 38, 46)
+    };
+    let border = if dark_mode {
+        Color32::from_rgb(51, 65, 85)
+    } else {
+        Color32::from_rgb(226, 232, 240)
+    };
+    let accent = Color32::from_rgb(37, 99, 235);
+
+    visuals.override_text_color = Some(text);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, border);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, accent);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.2_f32, accent);
 
     let mut style = Style {
         visuals,

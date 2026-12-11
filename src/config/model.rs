@@ -1,5 +1,21 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
+
+fn deserialize_number_or_string<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: std::str::FromStr + std::fmt::Display,
+    <T as std::str::FromStr>::Err: std::fmt::Display,
+{
+    let value: serde_json::Value = Deserialize::deserialize(deserializer)?;
+    match value {
+        serde_json::Value::Number(n) => n.to_string().parse().map_err(serde::de::Error::custom),
+        serde_json::Value::String(s) => s.parse().map_err(serde::de::Error::custom),
+        other => Err(serde::de::Error::custom(format!(
+            "expected number or string, got {other}"
+        ))),
+    }
+}
 
 /// 支持的图床类型，字段值与旧 Python 版保持一致。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -127,9 +143,17 @@ pub struct AppConfig {
     pub github_proxy_enabled: bool,
     #[serde(rename = "github_proxy_url", default = "default_proxy_url")]
     pub github_proxy_url: String,
-    #[serde(rename = "default_concurrency", default = "default_concurrency")]
+    #[serde(
+        rename = "default_concurrency",
+        default = "default_concurrency",
+        deserialize_with = "deserialize_number_or_string"
+    )]
     pub default_concurrency: u8,
-    #[serde(rename = "request_timeout_seconds", default = "default_timeout")]
+    #[serde(
+        rename = "request_timeout_seconds",
+        default = "default_timeout",
+        deserialize_with = "deserialize_number_or_string"
+    )]
     pub request_timeout_seconds: u64,
 }
 
@@ -170,9 +194,17 @@ pub struct LegacyConfig {
     pub github_proxy_enabled: bool,
     #[serde(rename = "github_proxy_url", default = "default_proxy_url")]
     pub github_proxy_url: String,
-    #[serde(rename = "default_concurrency", default = "default_concurrency")]
+    #[serde(
+        rename = "default_concurrency",
+        default = "default_concurrency",
+        deserialize_with = "deserialize_number_or_string"
+    )]
     pub default_concurrency: u8,
-    #[serde(rename = "request_timeout_seconds", default = "default_timeout")]
+    #[serde(
+        rename = "request_timeout_seconds",
+        default = "default_timeout",
+        deserialize_with = "deserialize_number_or_string"
+    )]
     pub request_timeout_seconds: u64,
 }
 
@@ -200,4 +232,62 @@ fn legacy_default_name() -> String {
 
 fn legacy_default_type() -> String {
     "github".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_legacy_config_defaults_and_profiles() {
+        let legacy = r#"{
+            "profiles": [
+                {
+                    "id": "old-1",
+                    "name": "旧配置",
+                    "piced_type": "gitee",
+                    "config": {"repository": "a/b", "token": "secret"},
+                    "filename_format": "{md_stem}/{origin}",
+                    "is_default": true,
+                    "notes": "迁移"
+                }
+            ],
+            "github_proxy_enabled": false,
+            "github_proxy_url": "https://proxy.example.com/",
+            "default_concurrency": "5",
+            "request_timeout_seconds": "45"
+        }"#;
+        let parsed: LegacyConfig = serde_json::from_str(legacy).unwrap();
+        assert!(!parsed.github_proxy_enabled);
+        assert_eq!(parsed.github_proxy_url, "https://proxy.example.com/");
+        assert_eq!(parsed.default_concurrency, 5);
+        assert_eq!(parsed.request_timeout_seconds, 45);
+        let profile = &parsed.profiles[0];
+        assert_eq!(profile.piced_type, "gitee");
+        assert_eq!(profile.config.get("token"), Some(&"secret".to_string()));
+        assert_eq!(
+            PicedType::from_str(&profile.piced_type),
+            Some(PicedType::Gitee)
+        );
+    }
+
+    #[test]
+    fn effective_config_merges_secret_without_touching_normal_fields() {
+        let mut config = HashMap::new();
+        config.insert("repository".to_string(), "a/b".to_string());
+        let profile = PicedProfile {
+            id: "p1".to_string(),
+            name: "GitHub".to_string(),
+            piced_type: PicedType::Github,
+            config,
+            filename_format: String::new(),
+            is_default: true,
+            notes: String::new(),
+        };
+        let mut secrets = HashMap::new();
+        secrets.insert("token".to_string(), "secret-token".to_string());
+        let effective = profile.effective_config(&secrets);
+        assert_eq!(effective.get("repository"), Some(&"a/b".to_string()));
+        assert_eq!(effective.get("token"), Some(&"secret-token".to_string()));
+    }
 }

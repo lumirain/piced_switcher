@@ -12,6 +12,18 @@ pub enum OpsMode {
     RemoteToLocal,
 }
 
+impl OpsMode {
+    pub fn description(self) -> &'static str {
+        match self {
+            OpsMode::RemoteToPiced => "将 Markdown 中的网络图片上传到目标图床，并替换链接。",
+            OpsMode::LocalToPiced => {
+                "将本地图片上传到目标图床，并把 Markdown 中的本地路径替换为新链接。"
+            }
+            OpsMode::RemoteToLocal => "将网络图片下载到本地目录，并替换为相对路径引用。",
+        }
+    }
+}
+
 pub struct OpsTab {
     pub mode: OpsMode,
     pub files: Vec<MarkdownFile>,
@@ -41,12 +53,9 @@ impl Default for OpsTab {
 }
 
 impl OpsTab {
-    pub fn render(&mut self, ui: &mut Ui, manager: &mut ConfigManager) {
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.mode, OpsMode::RemoteToPiced, "网络 → 图床");
-            ui.selectable_value(&mut self.mode, OpsMode::LocalToPiced, "本地 → 图床");
-            ui.selectable_value(&mut self.mode, OpsMode::RemoteToLocal, "网络 → 本地");
-        });
+    pub fn render(&mut self, ui: &mut Ui, manager: &mut ConfigManager, mode: OpsMode) {
+        self.mode = mode;
+        ui.label(egui::RichText::new(mode.description()).weak());
 
         ui.horizontal(|ui| {
             if ui.button("添加 Markdown").clicked() {
@@ -170,6 +179,7 @@ impl OpsTab {
 
     fn pick_directory(&mut self) {
         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+            let mut added = 0;
             if let Ok(entries) = std::fs::read_dir(&dir) {
                 for entry in entries.flatten() {
                     let path = entry.path();
@@ -177,10 +187,13 @@ impl OpsTab {
                         if let Ok(content) = std::fs::read_to_string(&path) {
                             self.files
                                 .push(MarkdownFile::from_path(&path.to_string_lossy(), content));
+                            added += 1;
                         }
                     }
                 }
             }
+            self.logs
+                .push(format!("已从目录添加 {added} 个 Markdown 文件。"));
         }
     }
 

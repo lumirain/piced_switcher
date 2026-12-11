@@ -108,3 +108,50 @@ fn first_http_url(value: &str) -> Option<String> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_markdown_images_with_alt_and_url() {
+        let markdown = "说明 ![原图](https://example.com/a.png) 文字\n![本地](images/b.jpg)";
+        let images = extract_markdown_images(markdown);
+        assert_eq!(images.len(), 2);
+        assert_eq!(images[0].alt, "原图");
+        assert_eq!(images[0].url, "https://example.com/a.png");
+        assert_eq!(images[1].url, "images/b.jpg");
+    }
+
+    #[test]
+    fn replaces_matched_image_urls_only_once() {
+        let markdown = "![a](https://example.com/a.png) ![b](https://example.com/b.png)";
+        let (content, changed) = replace_markdown_images(markdown, |url| {
+            Some(url.replace("example.com", "cdn.example.com"))
+        });
+        assert_eq!(changed, 2);
+        assert!(content.contains("https://cdn.example.com/a.png"));
+        assert!(content.contains("https://cdn.example.com/b.png"));
+    }
+
+    #[test]
+    fn detects_known_piced_hosts() {
+        assert_eq!(
+            detect_piced("https://raw.githubusercontent.com/a/b/main/a.png"),
+            "github"
+        );
+        assert_eq!(
+            detect_piced("https://gitee.com/a/b/raw/main/b.png"),
+            "gitee"
+        );
+        assert_eq!(
+            detect_piced("https://gitlab.com/a/b/-/raw/main/c.png"),
+            "gitlab"
+        );
+        assert_eq!(
+            detect_piced("https://easyimage.example.com/i/d.png"),
+            "easyimage"
+        );
+        assert_eq!(detect_piced("https://example.com/e.png"), "other");
+    }
+}

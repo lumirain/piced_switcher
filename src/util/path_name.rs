@@ -13,7 +13,6 @@ pub fn sanitize_segment(value: &str) -> String {
             !c.is_control()
                 && *c != '/'
                 && *c != '\\'
-                && *c != '.'
                 && *c != '*'
                 && *c != '?'
                 && *c != '"'
@@ -107,10 +106,11 @@ pub fn format_filename(template: &str, md_stem: &str, filename: &str, data: &[u8
     };
     let now: DateTime<Utc> = Utc::now();
     let ext = extension_of(filename);
-    let origin = stem_of(filename);
+    let origin = stem_of(filename).to_lowercase();
     let file_hash = Sha1::digest(data);
     let hash = format!("{file_hash:x}");
     let random: String = (0..8).map(|_| rand_char()).collect();
+    let lowered_ext = ext.to_lowercase();
 
     let mut replacements = std::collections::HashMap::new();
     replacements.insert("timestamp", now.timestamp().to_string());
@@ -120,7 +120,7 @@ pub fn format_filename(template: &str, md_stem: &str, filename: &str, data: &[u8
     replacements.insert("hash", hash);
     replacements.insert("origin", origin.clone());
     replacements.insert("random", random);
-    replacements.insert("ext", ext.clone());
+    replacements.insert("ext", lowered_ext);
     replacements.insert("name", origin);
     replacements.insert("filename", basename_of(filename));
     replacements.insert("md_stem", md_stem.to_string());
@@ -173,6 +173,9 @@ pub fn extract_filename(url: &str, content_type: &str) -> String {
         .unwrap_or_else(|| "image".to_string());
     let base = path.split('?').next().unwrap_or("image").to_string();
     let mut base = sanitize_segment(&base);
+    if Path::new(&base).extension().is_some() {
+        return base;
+    }
     if base.is_empty() {
         base = "image".to_string();
     }
@@ -196,4 +199,50 @@ pub fn ensure_parent(path: &Path) -> Result<(), AppError> {
 
 pub fn join_relative(base: &Path, relative: &str) -> PathBuf {
     base.join(relative.trim_start_matches('/').trim_start_matches('\\'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_local_references() {
+        assert_eq!(
+            normalize_local_reference("file:///Images/Photo.png"),
+            "images/photo.png"
+        );
+        assert_eq!(
+            normalize_local_reference("./docs/a%20b.jpg"),
+            "docs/a b.jpg"
+        );
+        assert_eq!(normalize_local_reference("../secret/c.png"), "secret/c.png");
+    }
+
+    #[test]
+    fn distinguishes_local_network_and_data_urls() {
+        assert!(is_local_image_reference("images/a.png"));
+        assert!(!is_local_image_reference("https://example.com/a.png"));
+        assert!(!is_local_image_reference("data:image/png;base64,AAAA"));
+    }
+
+    #[test]
+    fn formats_template_and_extracts_file_parts() {
+        let result = format_filename("{md_stem}/{origin}.{ext}", "post", "Photo.JPG", b"abc");
+        assert_eq!(result, "post/photo.jpg");
+        assert_eq!(extension_of("Photo.JPG"), "jpg");
+        assert_eq!(stem_of("Photo.JPG"), "Photo");
+        assert_eq!(basename_of("/tmp/Photo.JPG"), "Photo.JPG");
+    }
+
+    #[test]
+    fn extracts_filename_from_url_and_infers_extension() {
+        assert_eq!(
+            extract_filename("https://example.com/path/logo?x=1", "image/png"),
+            "logo.png"
+        );
+        assert_eq!(
+            extract_filename("https://example.com/path/logo.webp", "image/webp"),
+            "logo.webp"
+        );
+    }
 }
