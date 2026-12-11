@@ -3,7 +3,7 @@ Unicode true
 ManifestDPIAware true
 
 Name "Piced Switcher"
-OutFile "piced-switcher-windows-x64-setup.exe"
+OutFile "..\dist\piced-switcher-windows-x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\piced-switcher"
 RequestExecutionLevel user
 ShowInstDetails show
