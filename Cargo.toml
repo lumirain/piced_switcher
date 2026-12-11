@@ -1,6 +1,6 @@
 [package]
 name = "piced-switcher"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Markdown image host switcher desktop, Rust rewrite"
 license = "MIT"
@@ -40,11 +40,14 @@ md-5 = "0.10"
 unused = { level = "warn", priority = -1 }
 dead_code = "allow"
 
-[package.metadata.winres]
+[package.metadata.winresource]
 CompanyName = "piced-switcher"
 FileDescription = "Markdown image host switcher"
 ProductName = "Piced Switcher"
 OriginalFilename = "piced-switcher.exe"
+
+[build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = 3

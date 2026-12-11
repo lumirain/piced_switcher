@@ -43,9 +43,9 @@ impl eframe::App for PicedApp {
                 ui.label(egui::RichText::new("Markdown 图床切换器").weak());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let label = if self.dark_mode {
-                        "☀ 浅色"
+                        "切换到浅色"
                     } else {
-                        "🌙 暗色"
+                        "切换到暗色"
                     };
                     if ui.button(label).clicked() {
                         self.dark_mode = !self.dark_mode;

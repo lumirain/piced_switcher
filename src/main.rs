@@ -25,16 +25,26 @@ fn main() -> eframe::Result<()> {
         }
     };
 
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).ok();
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180.0, 760.0])
-            .with_min_inner_size([960.0, 620.0]),
+            .with_min_inner_size([960.0, 620.0])
+            .with_icon(icon.unwrap_or_else(|| egui::IconData {
+                rgba: vec![0; 4],
+                width: 1,
+                height: 1,
+            })),
         ..Default::default()
     };
 
     eframe::run_native(
         "Piced Switcher Desktop",
         options,
-        Box::new(|_cc| Ok(Box::new(PicedApp::new(manager)))),
+        Box::new(|cc| {
+            crate::ui::fonts::install(&cc.egui_ctx);
+            Ok(Box::new(PicedApp::new(manager)))
+        }),
     )
 }
