@@ -4,7 +4,7 @@ use crate::markdown::{parser, FileStatus, MarkdownFile};
 use crate::piced::{create_uploader, Uploader};
 use crate::tasks::model::{SharedTaskState, TaskEvent};
 use crate::util::path_name::{
-    ensure_parent, extract_filename, format_filename, join_relative, normalize_local_reference,
+    extract_filename, format_filename, join_relative, normalize_local_reference,
 };
 use reqwest::Client;
 use std::collections::HashMap;
@@ -230,8 +230,8 @@ pub async fn local_to_piced(
     Ok(())
 }
 
-/// 更新图片路径：把旧图床图片下载回来后，与本地图片一起重新上传到同一图床，
-/// 再删除旧图，保证图床上不会留下两份相同的图片。
+/// 链接整理：先把一个文件里所有网络图片（不论来自哪个图床）下载回来，
+/// 再与本地图片一起统一上传到目标图床；替换链接后按图片来源图床删除旧图。
 pub async fn refresh_links(
     state: SharedTaskState,
     config: &ManagerSnapshot,
@@ -239,14 +239,27 @@ pub async fn refresh_links(
     secrets: &std::collections::HashMap<String, String>,
     image_dir: &Path,
     lang: crate::i18n::Lang,
+    others: &[(PicedProfile, std::collections::HashMap<String, String>)],
 ) -> Result<(), AppError> {
     use crate::i18n::t;
     use crate::util::path_name::basename_of;
 
-    let uploader: SharedUploader = Arc::from(create_uploader(profile, secrets)?);
-    let supports_delete = uploader.supports_delete();
+    let target_uploader: SharedUploader = Arc::from(create_uploader(profile, secrets)?);
     let client = http_client(config.request_timeout_seconds)?;
-    let host_key = profile.piced_type.host_key();
+
+    // 按来源图床准备上传器缓存：目标图床优先，其他图床从已配置的资料里匹配。
+    let mut uploader_cache: HashMap<String, Result<SharedUploader, AppError>> = HashMap::new();
+    uploader_cache.insert(
+        profile.piced_type.host_key().to_string(),
+        Ok(target_uploader.clone()),
+    );
+    for (other_profile, other_secrets) in others {
+        let key = other_profile.piced_type.host_key().to_string();
+        uploader_cache
+            .entry(key)
+            .or_insert_with(|| create_uploader(other_profile, other_secrets).map(Arc::from));
+    }
+
     let files = state.files.lock().await.clone();
     let total = files.len();
     let mut uploaded_total = 0usize;
@@ -268,12 +281,10 @@ pub async fn refresh_links(
             ))
             .await;
 
-        let mut replacements: HashMap<String, String> = HashMap::new();
-        let mut old_remotes: Vec<String> = Vec::new();
+        let mut prepared: Vec<PreparedItem> = Vec::new();
         let mut per_file_failed = 0usize;
-        let mut per_file_uploaded = 0usize;
-        let mut foreign_skipped = 0usize;
 
+        // 第一步：收集图片字节。本地直接读取；网络图片先下载回来（不区分来源图床）。
         for image in &file.images {
             if state.is_cancelled().await {
                 break;
@@ -286,8 +297,7 @@ pub async fn refresh_links(
                 continue;
             }
 
-            // 1) 取得图片字节：本地读取，或从旧图床下载
-            let (data, filename) = if is_local {
+            if is_local {
                 let normalized = normalize_local_reference(&url);
                 let path = if Path::new(&normalized).is_absolute() {
                     PathBuf::from(&normalized)
@@ -295,7 +305,12 @@ pub async fn refresh_links(
                     join_relative(image_dir, &normalized)
                 };
                 match std::fs::read(&path) {
-                    Ok(bytes) => (bytes, basename_of(&normalized)),
+                    Ok(bytes) => prepared.push(PreparedItem {
+                        old_url: url,
+                        source_host: None,
+                        data: bytes,
+                        filename: basename_of(&normalized),
+                    }),
                     Err(_) => {
                         per_file_failed += 1;
                         state
@@ -308,26 +323,16 @@ pub async fn refresh_links(
                                 .to_string(),
                             ))
                             .await;
-                        continue;
                     }
                 }
             } else {
-                if image.piced != host_key {
-                    foreign_skipped += 1;
-                    state
-                        .push_event(TaskEvent::Log(
-                            t(
-                                lang,
-                                &format!("跳过来自其他图床的图片：{url}"),
-                                &format!("Skipped image from another host: {url}"),
-                            )
-                            .to_string(),
-                        ))
-                        .await;
-                    continue;
-                }
                 match download_image(&client, &url).await {
-                    Ok((bytes, content_type)) => (bytes, extract_filename(&url, &content_type)),
+                    Ok((bytes, content_type)) => prepared.push(PreparedItem {
+                        old_url: url.clone(),
+                        source_host: Some(image.piced.clone()),
+                        data: bytes,
+                        filename: extract_filename(&url, &content_type),
+                    }),
                     Err(e) => {
                         per_file_failed += 1;
                         state
@@ -340,27 +345,35 @@ pub async fn refresh_links(
                                 .to_string(),
                             ))
                             .await;
-                        continue;
                     }
                 }
-            };
+            }
+        }
 
-            // 2) 重新上传到同一图床
-            let remote_name =
-                format_filename(&profile.filename_format, &file.file_name, &filename, &data);
-            match uploader.upload(&data, &remote_name).await {
+        // 第二步：统一上传到目标图床。
+        let mut replacements: HashMap<String, String> = HashMap::new();
+        let mut old_remotes: Vec<(String, String)> = Vec::new();
+        let mut per_file_uploaded = 0usize;
+        for item in prepared {
+            let remote_name = format_filename(
+                &profile.filename_format,
+                &file.file_name,
+                &item.filename,
+                &item.data,
+            );
+            match target_uploader.upload(&item.data, &remote_name).await {
                 Ok(uploaded) => {
                     per_file_uploaded += 1;
-                    replacements.insert(url.clone(), uploaded.url.clone());
-                    if is_remote {
-                        old_remotes.push(url.clone());
+                    replacements.insert(item.old_url.clone(), uploaded.url.clone());
+                    if let Some(host) = item.source_host {
+                        old_remotes.push((item.old_url.clone(), host));
                     }
                     state
                         .push_event(TaskEvent::Log(
                             t(
                                 lang,
-                                &format!("上传成功：{url} → {}", uploaded.url),
-                                &format!("Uploaded: {url} → {}", uploaded.url),
+                                &format!("上传成功：{} → {}", item.old_url, uploaded.url),
+                                &format!("Uploaded: {} → {}", item.old_url, uploaded.url),
                             )
                             .to_string(),
                         ))
@@ -372,8 +385,8 @@ pub async fn refresh_links(
                         .push_event(TaskEvent::Log(
                             t(
                                 lang,
-                                &format!("上传失败：{url}，{e}"),
-                                &format!("Upload failed: {url}, {e}"),
+                                &format!("上传失败：{}，{e}", item.old_url),
+                                &format!("Upload failed: {}, {e}", item.old_url),
                             )
                             .to_string(),
                         ))
@@ -382,48 +395,83 @@ pub async fn refresh_links(
             }
         }
 
-        // 3) 替换 Markdown 中的链接
+        // 第三步：替换 Markdown 中的链接。
         let (new_content, changed) =
             parser::replace_markdown_images(&file.content, |url| replacements.get(url).cloned());
 
-        // 4) 删除旧图（仅删除已成功替换、且路径确实变了的旧文件）
+        // 第四步：删除旧图。按图片来源图床匹配对应配置；新图覆盖同一路径时不删除。
         let mut per_file_deleted = 0usize;
         let mut delete_failed = 0usize;
-        for old in &old_remotes {
-            let Some(new_url) = replacements.get(old) else {
+        for (old, host) in old_remotes {
+            let Some(new_url) = replacements.get(&old) else {
                 continue;
             };
-            if new_url == old {
-                // 新图覆盖了同一个路径，图床本来就只有一份
+            if *new_url == old {
                 continue;
             }
-            if !supports_delete {
-                delete_failed += 1;
-                continue;
-            }
-            match uploader.delete(old).await {
-                Ok(_) => {
-                    per_file_deleted += 1;
-                    deleted_total += 1;
-                    state
-                        .push_event(TaskEvent::Log(
-                            t(
-                                lang,
-                                &format!("已删除旧图：{old}"),
-                                &format!("Deleted old image: {old}"),
-                            )
-                            .to_string(),
-                        ))
-                        .await;
-                }
-                Err(e) => {
+            match uploader_cache.get(&host) {
+                Some(Ok(uploader)) => match uploader.delete(&old).await {
+                    Ok(_) => {
+                        per_file_deleted += 1;
+                        deleted_total += 1;
+                        state
+                            .push_event(TaskEvent::Log(
+                                t(
+                                    lang,
+                                    &format!("已删除旧图：{old}"),
+                                    &format!("Deleted old image: {old}"),
+                                )
+                                .to_string(),
+                            ))
+                            .await;
+                    }
+                    Err(e) => {
+                        delete_failed += 1;
+                        state
+                            .push_event(TaskEvent::Log(
+                                t(
+                                    lang,
+                                    &format!("旧图删除失败：{old}，{e}"),
+                                    &format!("Failed to delete old image: {old}, {e}"),
+                                )
+                                .to_string(),
+                            ))
+                            .await;
+                    }
+                },
+                Some(Err(e)) => {
                     delete_failed += 1;
                     state
                         .push_event(TaskEvent::Log(
                             t(
                                 lang,
-                                &format!("旧图删除失败：{old}，{e}"),
-                                &format!("Failed to delete old image: {old}, {e}"),
+                                &format!(
+                                    "来源图床（{}）不可用，旧图需手动清理：{old}，{e}",
+                                    host_label(&host)
+                                ),
+                                &format!(
+                                    "Source host ({}) unavailable, clean up manually: {old}, {e}",
+                                    host_label(&host)
+                                ),
+                            )
+                            .to_string(),
+                        ))
+                        .await;
+                }
+                None => {
+                    delete_failed += 1;
+                    state
+                        .push_event(TaskEvent::Log(
+                            t(
+                                lang,
+                                &format!(
+                                    "未配置来源图床（{}），旧图需手动清理：{old}",
+                                    host_label(&host)
+                                ),
+                                &format!(
+                                    "No profile for source host ({}), clean up manually: {old}",
+                                    host_label(&host)
+                                ),
                             )
                             .to_string(),
                         ))
@@ -435,7 +483,7 @@ pub async fn refresh_links(
         uploaded_total += per_file_uploaded;
         failed_total += per_file_failed;
 
-        let status = if per_file_uploaded == 0 && per_file_failed == 0 && foreign_skipped == 0 {
+        let status = if per_file_uploaded == 0 && per_file_failed == 0 {
             FileStatus::Skipped
         } else if per_file_failed == 0 {
             FileStatus::Success
@@ -454,24 +502,11 @@ pub async fn refresh_links(
             ),
         )
         .to_string();
-        if delete_failed > 0 && !supports_delete {
+        if delete_failed > 0 {
             note.push_str(t(
                 lang,
-                "（该图床不支持删除，旧图需手动清理）",
-                " (host has no delete API, clean up manually)",
-            ));
-        } else if delete_failed > 0 {
-            note.push_str(t(
-                lang,
-                &format!("（{} 张旧图删除失败）", delete_failed),
-                &format!(" ({} deletions failed)", delete_failed),
-            ));
-        }
-        if foreign_skipped > 0 {
-            note.push_str(t(
-                lang,
-                &format!("（跳过 {} 张其他图床图片）", foreign_skipped),
-                &format!(" ({} images from other hosts skipped)", foreign_skipped),
+                &format!("（{} 张旧图删除失败，需手动清理）", delete_failed),
+                &format!(" ({} old files could not be deleted)", delete_failed),
             ));
         }
 
@@ -500,6 +535,25 @@ pub async fn refresh_links(
         .await;
     state.push_event(TaskEvent::Finished).await;
     Ok(())
+}
+
+struct PreparedItem {
+    old_url: String,
+    /// 来源图床键；本地图片为 None。
+    source_host: Option<String>,
+    data: Vec<u8>,
+    filename: String,
+}
+
+fn host_label(host: &str) -> &'static str {
+    match host {
+        "github" => "GitHub",
+        "gitee" => "Gitee",
+        "gitlab" => "GitLab",
+        "easyimage" => "EasyImage",
+        "other" => "Other",
+        _ => "Unknown",
+    }
 }
 
 async fn download_image(client: &Client, url: &str) -> Result<(Vec<u8>, String), AppError> {
@@ -621,7 +675,7 @@ pub async fn remote_to_local(
 
 pub async fn export_markdown(files: &[MarkdownFile], output_dir: &Path) -> Result<usize, AppError> {
     let mut count = 0;
-    ensure_parent(output_dir)?;
+    std::fs::create_dir_all(output_dir).map_err(|e| AppError::io(output_dir, e))?;
     for file in files {
         let content = if file.converted_content.is_empty() {
             &file.content
@@ -701,3 +755,188 @@ pub struct ManagerSnapshot {
 
 /// 无状态上传器可安全按引用跨任务使用；这里用 Arc 包装 trait object。
 type SharedUploader = Arc<dyn Uploader>;
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+    use crate::config::PicedType;
+    use crate::i18n::Lang;
+
+    #[tokio::test]
+    async fn refresh_mixed_hosts_collects_all_images_and_finishes() {
+        let dir = std::env::temp_dir().join(format!("piced-refresh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52,
+        ];
+        std::fs::write(dir.join("local.png"), png).unwrap();
+        let content = concat!(
+            "# doc\n\n",
+            "![local](local.png)\n",
+            "![gh](https://raw.githubusercontent.com/o/r/main/a.png)\n",
+            "![gitee](https://gitee.com/o/r/raw/master/c.png)\n"
+        );
+        let file = MarkdownFile::from_path("mixed.md", content.to_string());
+        assert_eq!(file.local_image_count(), 1);
+        assert_eq!(file.remote_image_count(), 2);
+        assert_eq!(file.uniform_remote_host(), None);
+
+        let state = SharedTaskState::new(vec![file]);
+        let mut config = HashMap::new();
+        config.insert(
+            "api_url".to_string(),
+            "http://127.0.0.1:1/upload".to_string(),
+        );
+        let profile = PicedProfile {
+            id: "p1".to_string(),
+            name: "target".to_string(),
+            piced_type: PicedType::Generic,
+            config,
+            filename_format: "{md_stem}/{origin}".to_string(),
+            is_default: true,
+            notes: String::new(),
+        };
+        let secrets = HashMap::new();
+        let snapshot = ManagerSnapshot {
+            default_concurrency: 1,
+            request_timeout_seconds: 5,
+        };
+        let others: Vec<(PicedProfile, HashMap<String, String>)> = Vec::new();
+
+        let result = refresh_links(
+            state.clone(),
+            &snapshot,
+            &profile,
+            &secrets,
+            &dir,
+            Lang::Zh,
+            &others,
+        )
+        .await;
+        assert!(result.is_ok());
+
+        let events = state.drain_events().await;
+        assert!(events.iter().any(|e| matches!(e, TaskEvent::Finished)));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TaskEvent::FileUpdated { .. })));
+        let logs: Vec<String> = events
+            .iter()
+            .filter_map(|e| match e {
+                TaskEvent::Log(m) => Some(m.clone()),
+                _ => None,
+            })
+            .collect();
+        // 沙箱内远端不可达：下载或上传失败必须被记录，而不是 panic / 静默。
+        assert!(logs
+            .iter()
+            .any(|l| l.contains("下载失败") || l.contains("上传失败")));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod smoke_tests {
+    use super::*;
+    use crate::config::PicedType;
+
+    fn generic_profile() -> PicedProfile {
+        let mut config = HashMap::new();
+        config.insert(
+            "api_url".to_string(),
+            "http://127.0.0.1:1/upload".to_string(),
+        );
+        PicedProfile {
+            id: "p1".to_string(),
+            name: "target".to_string(),
+            piced_type: PicedType::Generic,
+            config,
+            filename_format: "{md_stem}/{origin}".to_string(),
+            is_default: true,
+            notes: String::new(),
+        }
+    }
+
+    fn snapshot() -> ManagerSnapshot {
+        ManagerSnapshot {
+            default_concurrency: 1,
+            request_timeout_seconds: 5,
+        }
+    }
+
+    fn png_bytes() -> Vec<u8> {
+        vec![
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52,
+        ]
+    }
+
+    #[tokio::test]
+    async fn remote_to_piced_finishes_gracefully_on_unreachable_target() {
+        let content = "![a](https://raw.githubusercontent.com/o/r/main/a.png)\n";
+        let state =
+            SharedTaskState::new(vec![MarkdownFile::from_path("a.md", content.to_string())]);
+        let profile = generic_profile();
+        let secrets = HashMap::new();
+
+        let result = remote_to_piced(state.clone(), &snapshot(), &profile, &secrets).await;
+        assert!(result.is_ok());
+        let events = state.drain_events().await;
+        assert!(events.iter().any(|e| matches!(e, TaskEvent::Finished)));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TaskEvent::FileUpdated { .. })));
+    }
+
+    #[tokio::test]
+    async fn local_to_piced_finishes_gracefully_on_unreachable_target() {
+        let dir = std::env::temp_dir().join(format!("piced-local-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("local.png"), png_bytes()).unwrap();
+        let content = "![local](local.png)\n";
+        let state =
+            SharedTaskState::new(vec![MarkdownFile::from_path("b.md", content.to_string())]);
+        let profile = generic_profile();
+        let secrets = HashMap::new();
+
+        let result = local_to_piced(state.clone(), &snapshot(), &profile, &secrets, &dir).await;
+        assert!(result.is_ok());
+        let events = state.drain_events().await;
+        assert!(events.iter().any(|e| matches!(e, TaskEvent::Finished)));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TaskEvent::FileUpdated { .. })));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn remote_to_local_finishes_gracefully_on_unreachable_source() {
+        let dir = std::env::temp_dir().join(format!("piced-r2l-{}", std::process::id()));
+        let content = "![a](https://raw.githubusercontent.com/o/r/main/a.png)\n";
+        let state =
+            SharedTaskState::new(vec![MarkdownFile::from_path("c.md", content.to_string())]);
+
+        let result = remote_to_local(state.clone(), &dir, 5).await;
+        assert!(result.is_ok());
+        let events = state.drain_events().await;
+        assert!(events.iter().any(|e| matches!(e, TaskEvent::Finished)));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TaskEvent::FileUpdated { .. })));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn export_markdown_writes_original_content_when_unconverted() {
+        let dir = std::env::temp_dir().join(format!("piced-export-{}", std::process::id()));
+        let file = MarkdownFile::from_path("d.md", "# hello\n![a](local.png)\n".to_string());
+        let count = export_markdown(std::slice::from_ref(&file), &dir)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        let written = std::fs::read_to_string(dir.join("d.md")).unwrap();
+        assert!(written.contains("local.png"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

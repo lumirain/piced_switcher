@@ -36,8 +36,8 @@ impl RefreshTab {
         ui.label(
             RichText::new(t(
                 lang,
-                "统计 Markdown 里的本地与网络图片来源；把旧图床图片转存回同一图床并删除旧图，避免图床上出现两份。",
-                "Inspect where images come from, migrate old-host images back into the same host and delete the old copies.",
+                "统计 Markdown 里的本地与网络图片来源；混合多个图床的图片会先全部下载，再统一上传到目标图床，并按来源清理旧图，避免出现两份。",
+                "Inspect where images come from; mixed-host images are downloaded first, then uploaded to the target host, with old copies cleaned per source host.",
             ))
             .size(11.5)
             .color(p.weak),
@@ -600,19 +600,20 @@ impl RefreshTab {
             return;
         }
 
-        let host = profile.piced_type.host_key();
-        let mismatch = self
+        let multi_host = self
             .files
             .iter()
-            .filter(|f| f.uniform_remote_host().map(|h| h != host).unwrap_or(false))
+            .filter(|f| f.uniform_remote_host().is_none() && f.remote_image_count() > 0)
             .count();
-        if mismatch > 0 {
+        if multi_host > 0 {
             self.logs.push(
                 t(
                     lang,
-                    &format!("有 {mismatch} 个文件的网络图片不属于当前图床，将跳过这些图片。"),
                     &format!(
-                        "{mismatch} file(s) reference another host; their images will be skipped."
+                        "{multi_host} 个文件混合了多个图床的图片：将先全部下载，再统一上传到目标图床，旧图按来源图床清理。"
+                    ),
+                    &format!(
+                        "{multi_host} file(s) mix hosts: all images are downloaded first, then uploaded to the target host; old images are cleaned per source host."
                     ),
                 )
                 .to_string(),
@@ -629,6 +630,15 @@ impl RefreshTab {
             request_timeout_seconds: manager.config.request_timeout_seconds,
         };
         let secrets = manager.secrets().load_profile_secrets(&profile.id);
+        let others: Vec<(PicedProfile, HashMap<String, String>)> = manager
+            .profiles()
+            .iter()
+            .filter(|p| p.id != profile.id)
+            .map(|p| {
+                let s = manager.secrets().load_profile_secrets(&p.id);
+                (p.clone(), s)
+            })
+            .collect();
         let image_dir = self
             .image_dir
             .clone()
@@ -642,6 +652,7 @@ impl RefreshTab {
                 &secrets,
                 &image_dir,
                 lang,
+                &others,
             )
             .await;
             if let Err(e) = result {
