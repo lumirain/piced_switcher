@@ -74,7 +74,11 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
             spread: 0.0,
             color: p.shadow,
         })
-        .show(ui, add);
+        .show(ui, |ui| {
+            // 卡片统一铺满可用宽度，避免每张卡宽度参差。
+            ui.set_min_width(ui.available_width());
+            add(ui)
+        });
 
     // 顶部高光：液态玻璃的“反光边”。
     let rect = inner.response.rect;
@@ -90,6 +94,107 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     );
 
     inner.inner
+}
+
+/// 顶栏图标按钮（太阳 / 月亮）。
+#[derive(Clone, Copy)]
+pub enum IconKind {
+    Sun,
+    Moon,
+}
+
+pub fn icon_button(ui: &mut Ui, kind: IconKind, tooltip: &str) -> bool {
+    let p = Palette::of(ui);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
+    let resp = resp
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tooltip.to_string());
+
+    let fill = if resp.hovered() {
+        if p.dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 26)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 240)
+        }
+    } else if p.dark {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 200)
+    };
+    ui.painter().rect_filled(rect, Rounding::same(10.0), fill);
+    ui.painter()
+        .rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, p.stroke));
+
+    let color = if resp.hovered() { p.accent } else { p.text };
+    let c = rect.center();
+    match kind {
+        IconKind::Sun => paint_sun(ui.painter(), c, color),
+        IconKind::Moon => paint_moon(ui.painter(), c, color),
+    }
+    resp.clicked()
+}
+
+fn paint_sun(painter: &egui::Painter, center: Pos2, color: Color32) {
+    painter.circle_filled(center, 4.4, color);
+    let stroke = Stroke::new(1.6_f32, color);
+    for i in 0..8 {
+        let angle = std::f32::consts::TAU * i as f32 / 8.0;
+        let dir = Vec2::new(angle.cos(), angle.sin());
+        painter.line_segment([center + dir * 7.0, center + dir * 9.6], stroke);
+    }
+}
+
+fn paint_moon(painter: &egui::Painter, center: Pos2, color: Color32) {
+    // 用一段圆弧勾出月牙轮廓。
+    let mut points = Vec::with_capacity(20);
+    for i in 0..=18 {
+        let t = i as f32 / 18.0;
+        let angle = 60.0_f32.to_radians() + t * 240.0_f32.to_radians();
+        points.push(center + Vec2::new(angle.cos(), angle.sin()) * 7.6);
+    }
+    painter.add(egui::Shape::line(points, Stroke::new(2.0_f32, color)));
+}
+
+/// 中 / EN 语言切换。
+pub fn lang_switch(ui: &mut Ui, lang: crate::i18n::Lang) -> Option<crate::i18n::Lang> {
+    use crate::i18n::Lang;
+    let p = Palette::of(ui);
+    let mut chosen = None;
+    egui::Frame::none()
+        .fill(if p.dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 205)
+        })
+        .stroke(Stroke::new(1.0_f32, p.stroke))
+        .rounding(Rounding::same(10.0))
+        .inner_margin(Margin::symmetric(3.0, 3.0))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal(|ui| {
+                for (value, label) in [(Lang::Zh, "中"), (Lang::En, "EN")] {
+                    let selected = lang == value;
+                    let text = egui::RichText::new(label).size(11.5).color(if selected {
+                        Color32::WHITE
+                    } else {
+                        p.weak
+                    });
+                    let button = egui::Button::new(text)
+                        .fill(if selected {
+                            p.accent
+                        } else {
+                            Color32::TRANSPARENT
+                        })
+                        .stroke(Stroke::NONE)
+                        .rounding(Rounding::same(7.0))
+                        .min_size(Vec2::new(28.0, 22.0));
+                    if ui.add(button).clicked() && !selected {
+                        chosen = Some(value);
+                    }
+                }
+            });
+        });
+    chosen
 }
 
 /// 卡内凹陷区域（日志、路径、表格底）。

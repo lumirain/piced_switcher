@@ -29,13 +29,13 @@ pub enum PicedType {
 }
 
 impl PicedType {
-    pub fn label(self) -> &'static str {
+    pub fn label(self, lang: crate::i18n::Lang) -> &'static str {
         match self {
             Self::Github => "GitHub",
             Self::Gitee => "Gitee",
             Self::Gitlab => "GitLab",
             Self::Easyimage => "EasyImage",
-            Self::Generic => "通用 API",
+            Self::Generic => crate::i18n::t(lang, "通用 API", "Generic API"),
         }
     }
 
@@ -155,6 +155,18 @@ pub struct AppConfig {
         deserialize_with = "deserialize_number_or_string"
     )]
     pub request_timeout_seconds: u64,
+    #[serde(rename = "ui_language", default = "default_ui_language")]
+    pub ui_language: String,
+    #[serde(rename = "ui_dark", default = "default_ui_dark")]
+    pub ui_dark: bool,
+}
+
+fn default_ui_language() -> String {
+    "zh".to_string()
+}
+
+fn default_ui_dark() -> bool {
+    true
 }
 
 fn default_true() -> bool {
@@ -181,6 +193,8 @@ impl Default for AppConfig {
             github_proxy_url: default_proxy_url(),
             default_concurrency: default_concurrency(),
             request_timeout_seconds: default_timeout(),
+            ui_language: default_ui_language(),
+            ui_dark: default_ui_dark(),
         }
     }
 }

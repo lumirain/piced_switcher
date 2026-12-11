@@ -1,19 +1,36 @@
+use crate::i18n::t;
 use crate::markdown::MarkdownFile;
 use crate::ui::glass;
 use crate::ui::theme::{status_color, Palette};
 use egui::{Color32, Frame, Label, Margin, RichText, Rounding, Ui};
 
-pub fn show_files_table(ui: &mut Ui, files: &[MarkdownFile]) {
+pub fn show_files_table(ui: &mut Ui, files: &[MarkdownFile], lang: crate::i18n::Lang) {
     let p = Palette::of(ui);
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new("文件名").size(11.0).color(p.weak));
+        ui.label(
+            RichText::new(t(lang, "文件名", "File"))
+                .size(11.0)
+                .color(p.weak),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new("备注").size(11.0).color(p.weak));
+            ui.label(
+                RichText::new(t(lang, "备注", "Note"))
+                    .size(11.0)
+                    .color(p.weak),
+            );
             ui.add_space(24.0);
-            ui.label(RichText::new("状态").size(11.0).color(p.weak));
+            ui.label(
+                RichText::new(t(lang, "状态", "Status"))
+                    .size(11.0)
+                    .color(p.weak),
+            );
             ui.add_space(16.0);
-            ui.label(RichText::new("图片").size(11.0).color(p.weak));
+            ui.label(
+                RichText::new(t(lang, "图片", "Images"))
+                    .size(11.0)
+                    .color(p.weak),
+            );
         });
     });
 
@@ -63,7 +80,7 @@ pub fn show_files_table(ui: &mut Ui, files: &[MarkdownFile]) {
                         |ui| {
                             glass::pill(
                                 ui,
-                                file.status.label(),
+                                file.status.label(lang),
                                 status_color(&file.status, p.dark),
                             );
                         },

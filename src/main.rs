@@ -3,6 +3,7 @@
 mod app;
 mod config;
 mod error;
+mod i18n;
 mod markdown;
 mod piced;
 mod tasks;
@@ -30,7 +31,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1200.0, 812.0])
-            .with_min_inner_size([1000.0, 660.0])
+            .with_min_inner_size([900.0, 580.0])
             .with_icon(icon.unwrap_or_else(|| egui::IconData {
                 rgba: vec![0; 4],
                 width: 1,

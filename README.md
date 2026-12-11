@@ -10,15 +10,16 @@ Markdown 图床切换器桌面端，Rust + eframe/egui 重构版本，支持网�
 - 管理 GitHub、Gitee、GitLab、EasyImage、通用 API 五类图床配置；
 - 并发上传、进度展示、任务取消、连接测试、文件名模板预览；
 - 自动读取旧版 `~/.piced-switcher-desktop/config.json` 并迁移配置；
-- 浅色 / 暗色双主题，液态玻璃（Liquid Glass）界面：渐变光晕背景 + 半透明毛玻璃卡片。
+- 浅色 / 暗色双主题（顶栏图标一键切换），液态玻璃（Liquid Glass）界面：渐变光晕背景 + 半透明毛玻璃卡片；
+- 中文 / English 界面实时切换，语言与主题偏好随配置保存。
 
 ## 界面预览
 
-暗色主题：
+暗色主题（中文）：
 
 ![暗色主题](docs/screenshots/dark.png)
 
-浅色主题：
+浅色主题（English）：
 
 ![浅色主题](docs/screenshots/light.png)
 

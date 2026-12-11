@@ -19,13 +19,14 @@ pub enum FileStatus {
 }
 
 impl FileStatus {
-    pub fn label(self) -> &'static str {
+    pub fn label(self, lang: crate::i18n::Lang) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::Pending => "待处理",
-            Self::Processing => "处理中",
-            Self::Success => "成功",
-            Self::Failed => "失败",
-            Self::Skipped => "已跳过",
+            Self::Pending => t(lang, "待处理", "Pending"),
+            Self::Processing => t(lang, "处理中", "Working"),
+            Self::Success => t(lang, "成功", "Done"),
+            Self::Failed => t(lang, "失败", "Failed"),
+            Self::Skipped => t(lang, "已跳过", "Skipped"),
         }
     }
 }

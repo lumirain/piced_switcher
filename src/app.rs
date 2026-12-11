@@ -1,6 +1,7 @@
 use crate::config::ConfigManager;
+use crate::i18n::{t, Lang};
 use crate::ui::config_panel::ConfigPanel;
-use crate::ui::glass;
+use crate::ui::glass::{self, IconKind};
 use crate::ui::ops_tab::{OpsMode, OpsTab};
 use crate::ui::theme::{apply_theme, Palette};
 use egui::{CentralPanel, Frame, Margin, RichText, SidePanel, TopBottomPanel};
@@ -19,22 +20,32 @@ pub struct PicedApp {
     pub ops: OpsTab,
     pub config: ConfigPanel,
     tab: Tab,
-    pub dark_mode: bool,
+    dark_mode: bool,
+    lang: Lang,
     icon: Option<egui::TextureHandle>,
     icon_tried: bool,
 }
 
 impl PicedApp {
     pub fn new(manager: ConfigManager) -> Self {
+        let dark_mode = manager.config.ui_dark;
+        let lang = Lang::from_code(&manager.config.ui_language);
         Self {
             manager,
             ops: OpsTab::default(),
             config: ConfigPanel::default(),
             tab: Tab::default(),
-            dark_mode: true,
+            dark_mode,
+            lang,
             icon: None,
             icon_tried: false,
         }
+    }
+
+    fn persist_ui(&mut self) {
+        self.manager.config.ui_dark = self.dark_mode;
+        self.manager.config.ui_language = self.lang.code().to_string();
+        let _ = self.manager.save();
     }
 
     fn ensure_icon(&mut self, ctx: &egui::Context) {
@@ -52,41 +63,58 @@ impl PicedApp {
         }
     }
 
-    fn header(&mut self, ctx: &egui::Context) {
+    fn top_bar(&mut self, ctx: &egui::Context) {
         let p = Palette::new(self.dark_mode);
         let icon = self.icon.clone();
-        TopBottomPanel::top("header")
+        let lang = self.lang;
+        TopBottomPanel::top("top")
             .frame(Frame::none().inner_margin(Margin {
-                left: 24.0,
-                right: 24.0,
-                top: 16.0,
-                bottom: 6.0,
+                left: 18.0,
+                right: 18.0,
+                top: 12.0,
+                bottom: 4.0,
             }))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    glass::logo(ui, icon.as_ref(), 34.0);
-                    ui.add_space(2.0);
+                    glass::logo(ui, icon.as_ref(), 28.0);
+                    ui.add_space(4.0);
                     ui.vertical(|ui| {
+                        ui.add_space(1.0);
                         ui.label(
                             RichText::new("Piced Switcher")
-                                .size(19.0)
+                                .size(15.5)
                                 .strong()
                                 .color(p.text),
                         );
                         ui.label(
-                            RichText::new("Markdown 图床切换器")
-                                .size(11.5)
-                                .color(p.weak),
+                            RichText::new(t(
+                                lang,
+                                "Markdown 图床切换器",
+                                "Markdown image host switcher",
+                            ))
+                            .size(10.5)
+                            .color(p.weak),
                         );
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let label = if self.dark_mode {
-                            "浅色模式"
+                        let tip = if self.dark_mode {
+                            t(lang, "切换到浅色", "Switch to light")
                         } else {
-                            "暗色模式"
+                            t(lang, "切换到暗色", "Switch to dark")
                         };
-                        if glass::ghost_button(ui, label) {
+                        let kind = if self.dark_mode {
+                            IconKind::Sun
+                        } else {
+                            IconKind::Moon
+                        };
+                        if glass::icon_button(ui, kind, tip) {
                             self.dark_mode = !self.dark_mode;
+                            self.persist_ui();
+                        }
+                        ui.add_space(6.0);
+                        if let Some(new_lang) = glass::lang_switch(ui, lang) {
+                            self.lang = new_lang;
+                            self.persist_ui();
                         }
                     });
                 });
@@ -95,52 +123,74 @@ impl PicedApp {
 
     fn sidebar(&mut self, ctx: &egui::Context) {
         let p = Palette::new(self.dark_mode);
+        let lang = self.lang;
         SidePanel::left("nav")
             .resizable(false)
-            .exact_width(244.0)
+            .exact_width(212.0)
             .frame(Frame::none().inner_margin(Margin {
-                left: 20.0,
-                right: 4.0,
-                top: 6.0,
-                bottom: 18.0,
+                left: 16.0,
+                right: 2.0,
+                top: 8.0,
+                bottom: 14.0,
             }))
             .show(ctx, |ui| {
                 glass::card(ui, |ui| {
-                    ui.label(RichText::new("工作模式").size(11.5).color(p.weak));
-                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(t(lang, "工作模式", "WORKFLOW"))
+                            .size(10.5)
+                            .color(p.weak),
+                    );
+                    ui.add_space(2.0);
                     if glass::nav_item(
                         ui,
                         self.tab == Tab::RemoteToPiced,
-                        "网络 → 图床",
-                        "远程图片转存",
+                        t(lang, "网络 → 图床", "Remote → Host"),
+                        t(lang, "远程图片转存", "Remote image transfer"),
                     ) {
                         self.tab = Tab::RemoteToPiced;
                     }
                     if glass::nav_item(
                         ui,
                         self.tab == Tab::LocalToPiced,
-                        "本地 → 图床",
-                        "本地图片上传",
+                        t(lang, "本地 → 图床", "Local → Host"),
+                        t(lang, "本地图片上传", "Upload local images"),
                     ) {
                         self.tab = Tab::LocalToPiced;
                     }
                     if glass::nav_item(
                         ui,
                         self.tab == Tab::RemoteToLocal,
-                        "网络 → 本地",
-                        "图片下载归档",
+                        t(lang, "网络 → 本地", "Remote → Local"),
+                        t(lang, "图片下载归档", "Download and archive"),
                     ) {
                         self.tab = Tab::RemoteToLocal;
                     }
-                    ui.add_space(8.0);
+
+                    ui.add_space(10.0);
                     ui.separator();
                     ui.add_space(8.0);
-                    ui.label(RichText::new("设置").size(11.5).color(p.weak));
-                    ui.add_space(4.0);
-                    if glass::nav_item(ui, self.tab == Tab::Config, "图床配置", "仓库与密钥管理")
-                    {
+
+                    ui.label(
+                        RichText::new(t(lang, "设置", "SETTINGS"))
+                            .size(10.5)
+                            .color(p.weak),
+                    );
+                    ui.add_space(2.0);
+                    if glass::nav_item(
+                        ui,
+                        self.tab == Tab::Config,
+                        t(lang, "图床配置", "Image hosts"),
+                        t(lang, "仓库与密钥管理", "Repositories and tokens"),
+                    ) {
                         self.tab = Tab::Config;
                     }
+
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                            .size(10.0)
+                            .color(Palette::alpha(p.weak, 150)),
+                    );
                 });
             });
     }
@@ -151,37 +201,30 @@ impl eframe::App for PicedApp {
         apply_theme(ctx, self.dark_mode);
         glass::paint_background(ctx, self.dark_mode);
         self.ensure_icon(ctx);
-        self.header(ctx);
+        self.top_bar(ctx);
         self.sidebar(ctx);
 
         CentralPanel::default()
             .frame(Frame::none().inner_margin(Margin {
-                left: 8.0,
-                right: 20.0,
-                top: 6.0,
-                bottom: 18.0,
+                left: 6.0,
+                right: 16.0,
+                top: 4.0,
+                bottom: 14.0,
             }))
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 14.0;
-                        match self.tab {
-                            Tab::RemoteToPiced => {
-                                self.ops
-                                    .render(ui, &mut self.manager, OpsMode::RemoteToPiced)
-                            }
-                            Tab::LocalToPiced => {
-                                self.ops
-                                    .render(ui, &mut self.manager, OpsMode::LocalToPiced)
-                            }
-                            Tab::RemoteToLocal => {
-                                self.ops
-                                    .render(ui, &mut self.manager, OpsMode::RemoteToLocal)
-                            }
-                            Tab::Config => self.config.render(ui, &mut self.manager),
-                        }
-                    });
+            .show(ctx, |ui| match self.tab {
+                Tab::RemoteToPiced => {
+                    self.ops
+                        .render(ui, &mut self.manager, OpsMode::RemoteToPiced, self.lang)
+                }
+                Tab::LocalToPiced => {
+                    self.ops
+                        .render(ui, &mut self.manager, OpsMode::LocalToPiced, self.lang)
+                }
+                Tab::RemoteToLocal => {
+                    self.ops
+                        .render(ui, &mut self.manager, OpsMode::RemoteToLocal, self.lang)
+                }
+                Tab::Config => self.config.render(ui, &mut self.manager, self.lang),
             });
     }
 }
