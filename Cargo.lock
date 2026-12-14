@@ -2761,7 +2761,7 @@ dependencies = [
 
 [[package]]
 name = "piced-switcher"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2780,6 +2780,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rfd",
+ "ring",
  "serde",
  "serde_json",
  "sha1",

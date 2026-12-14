@@ -85,6 +85,10 @@ impl Default for OpsTab {
 impl OpsTab {
     pub fn render(&mut self, ui: &mut Ui, manager: &mut ConfigManager, mode: OpsMode, lang: Lang) {
         self.mode = mode;
+        // 首次进入时默认选中默认图床，减少一次手动选择。
+        if self.profile_id.is_none() {
+            self.profile_id = manager.get_default_profile().map(|p| p.id.clone());
+        }
         let p = Palette::of(ui);
 
         // ---------- 页头 ----------

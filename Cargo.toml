@@ -1,6 +1,6 @@
 [package]
 name = "piced-switcher"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 description = "Markdown image host switcher desktop, Rust rewrite"
 license = "MIT"
@@ -35,6 +35,7 @@ url = "2"
 percent-encoding = "2"
 urlencoding = "2"
 md-5 = "0.10"
+ring = "0.17"
 
 [lints.rust]
 unused = { level = "warn", priority = -1 }

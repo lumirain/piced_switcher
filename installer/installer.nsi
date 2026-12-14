@@ -8,7 +8,7 @@ ManifestDPIAware true
 
 !define APP_NAME "Piced Switcher"
 !define APP_EXE "piced-switcher.exe"
-!define APP_VERSION "0.2.1"
+!define APP_VERSION "0.3.0"
 !define APP_PUBLISHER "lumirain"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\piced-switcher"
 
@@ -23,7 +23,7 @@ SetCompressor /SOLID lzma
 BrandingText "${APP_NAME} ${APP_VERSION}"
 
 ; ---- 版本信息（安装包文件属性） ----
-VIProductVersion "0.2.1.0"
+VIProductVersion "0.3.0.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "FileDescription" "Markdown 图床切换器 / Markdown image host switcher"
 VIAddVersionKey "CompanyName" "${APP_PUBLISHER}"
@@ -68,8 +68,8 @@ LangString UNINST_DISPLAY ${LANG_SIMPCHINESE} "Piced Switcher（Markdown 图床�
 LangString UNINST_DISPLAY ${LANG_ENGLISH} "Piced Switcher (Markdown image host switcher)"
 LangString UNINST_MSG ${LANG_SIMPCHINESE} "将卸载 Piced Switcher。是否继续？"
 LangString UNINST_MSG ${LANG_ENGLISH} "This will uninstall Piced Switcher. Continue?"
-LangString UNINST_DATA_HINT ${LANG_SIMPCHINESE} "配置文件与密钥保存在用户目录，不会被删除。"
-LangString UNINST_DATA_HINT ${LANG_ENGLISH} "Your settings and secrets in the user profile will be kept."
+LangString UNINST_DATA_HINT ${LANG_SIMPCHINESE} "配置文件与密钥（已加密）保存在安装目录的 config 文件夹，不会被删除。"
+LangString UNINST_DATA_HINT ${LANG_ENGLISH} "Your encrypted settings in the install dir\config folder will be kept."
 
 Function .onInit
   !insertmacro MUI_LANGDLL_DISPLAY

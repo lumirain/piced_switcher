@@ -222,6 +222,71 @@ pub fn primary_button(ui: &mut Ui, text: &str) -> bool {
     .clicked()
 }
 
+/// 主按钮，可禁用（例如没有改动时的「保存」）。
+pub fn primary_button_enabled(ui: &mut Ui, text: &str, enabled: bool) -> bool {
+    let p = Palette::of(ui);
+    let (fill, text_color, stroke_color) = if enabled {
+        (p.accent, Color32::WHITE, Palette::alpha(Color32::WHITE, 60))
+    } else {
+        // 禁用态用中性灰，保证浅色主题下文字依然可读。
+        let fill = if p.dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 16)
+        } else {
+            Color32::from_rgba_unmultiplied(15, 23, 42, 18)
+        };
+        (
+            fill,
+            Palette::alpha(p.weak, 190),
+            Palette::alpha(p.weak, 70),
+        )
+    };
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(egui::RichText::new(text).color(text_color).size(14.5))
+            .fill(fill)
+            .stroke(Stroke::new(1.0_f32, stroke_color))
+            .rounding(Rounding::same(12.0))
+            .min_size(Vec2::new(0.0, 36.0)),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .clicked()
+}
+
+/// 密码框旁的「显示 / 隐藏」眼睛按钮。
+pub fn eye_toggle(ui: &mut Ui, visible: bool, show_tip: &str, hide_tip: &str) -> bool {
+    let p = Palette::of(ui);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+    let resp = resp
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(if visible { hide_tip } else { show_tip });
+
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, Rounding::same(8.0), Palette::alpha(p.accent, 30));
+    }
+    let color = if resp.hovered() { p.accent } else { p.weak };
+    let c = rect.center();
+    let stroke = Stroke::new(1.4_f32, color);
+
+    let mut upper = Vec::with_capacity(13);
+    let mut lower = Vec::with_capacity(13);
+    for i in 0..=12 {
+        let t = i as f32 / 12.0;
+        let x = -7.5 + 15.0 * t;
+        let y = 4.6 * (1.0 - (x / 7.5).powi(2)).max(0.0).sqrt();
+        upper.push(c + Vec2::new(x, -y));
+        lower.push(c + Vec2::new(x, y));
+    }
+    ui.painter().add(egui::Shape::line(upper, stroke));
+    ui.painter().add(egui::Shape::line(lower, stroke));
+    ui.painter().circle_filled(c, 2.2, color);
+    if !visible {
+        ui.painter()
+            .line_segment([c + Vec2::new(-7.0, 6.0), c + Vec2::new(7.0, -6.0)], stroke);
+    }
+    resp.clicked()
+}
+
 pub fn ghost_button(ui: &mut Ui, text: &str) -> bool {
     let p = Palette::of(ui);
     let (fill, border) = if p.dark {

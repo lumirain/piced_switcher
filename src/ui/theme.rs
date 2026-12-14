@@ -78,7 +78,12 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
 
     visuals.override_text_color = Some(p.text);
     visuals.panel_fill = Color32::TRANSPARENT;
-    visuals.window_fill = p.glass_strong;
+    // 弹出层（下拉框、菜单）用不透明底色，避免半透明时透出下层文字。
+    visuals.window_fill = if dark {
+        Color32::from_rgb(30, 36, 54)
+    } else {
+        Color32::from_rgb(250, 252, 255)
+    };
     visuals.window_stroke = Stroke::new(1.0_f32, p.stroke);
     visuals.extreme_bg_color = p.inset;
     visuals.faint_bg_color = Palette::alpha(Color32::WHITE, if dark { 8 } else { 90 });

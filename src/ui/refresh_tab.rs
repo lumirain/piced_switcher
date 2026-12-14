@@ -24,6 +24,10 @@ pub struct RefreshTab {
 
 impl RefreshTab {
     pub fn render(&mut self, ui: &mut Ui, manager: &mut ConfigManager, lang: Lang) {
+        // 首次进入时默认选中默认图床。
+        if self.profile_id.is_none() {
+            self.profile_id = manager.get_default_profile().map(|p| p.id.clone());
+        }
         let p = Palette::of(ui);
 
         ui.label(
