@@ -1,6 +1,6 @@
 [package]
 name = "piced-switcher"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 description = "Markdown image host switcher desktop, Rust rewrite"
 license = "MIT"
@@ -36,6 +36,11 @@ percent-encoding = "2"
 urlencoding = "2"
 md-5 = "0.10"
 ring = "0.17"
+raw-window-handle = "0.6"
+
+# 只有 Windows 需要：直接改 DWM 的标题栏深色属性（见 src/ui/titlebar.rs）。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
 
 [lints.rust]
 unused = { level = "warn", priority = -1 }

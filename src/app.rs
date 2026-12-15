@@ -57,8 +57,8 @@ impl PicedApp {
         let _ = self.manager.save();
     }
 
-    /// 让 Windows 标题栏跟随界面主题，避免暗色内容配白底标题栏。
-    fn sync_titlebar(&mut self, ctx: &egui::Context) {
+    /// 让系统标题栏跟随界面主题，避免暗色内容配白底标题栏。
+    fn sync_titlebar(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         if self.system_theme == Some(self.dark_mode) {
             return;
         }
@@ -69,6 +69,8 @@ impl PicedApp {
             SystemTheme::Light
         };
         ctx.send_viewport_cmd(ViewportCommand::SetTheme(theme));
+        // eframe 0.29 会丢弃上面那条命令，Windows 上另外直接改窗口的深色标题栏属性。
+        crate::ui::titlebar::apply(frame, self.dark_mode);
     }
 
     fn ensure_icon(&mut self, ctx: &egui::Context) {
@@ -133,6 +135,8 @@ impl PicedApp {
                         if glass::icon_button(ui, kind, tip) {
                             self.dark_mode = !self.dark_mode;
                             self.persist_ui();
+                            // 主题在下一帧才重新套用，强制刷一帧，避免个别平台停在旧配色。
+                            ctx.request_repaint();
                         }
                         ui.add_space(6.0);
                         if let Some(new_lang) = glass::lang_switch(ui, lang) {
@@ -242,10 +246,10 @@ impl PicedApp {
 }
 
 impl eframe::App for PicedApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         apply_theme(ctx, self.dark_mode);
         glass::paint_background(ctx, self.dark_mode);
-        self.sync_titlebar(ctx);
+        self.sync_titlebar(ctx, frame);
         self.ensure_icon(ctx);
         self.top_bar(ctx);
         self.sidebar(ctx);

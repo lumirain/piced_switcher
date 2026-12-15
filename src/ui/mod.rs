@@ -6,3 +6,4 @@ pub mod glass;
 pub mod ops_tab;
 pub mod refresh_tab;
 pub mod theme;
+pub mod titlebar;

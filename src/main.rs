@@ -30,13 +30,16 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1200.0, 812.0])
-            .with_min_inner_size([900.0, 580.0])
+            // 固定初始尺寸，保证每次启动都是同一块画布（用户实机 1223×887 的客户区比例）。
+            .with_inner_size([1224.0, 856.0])
+            .with_min_inner_size([1000.0, 640.0])
             .with_icon(icon.unwrap_or_else(|| egui::IconData {
                 rgba: vec![0; 4],
                 width: 1,
                 height: 1,
             })),
+        // 不记忆上一次窗口尺寸/位置，避免下次启动宽度漂移。
+        persist_window: false,
         ..Default::default()
     };
 

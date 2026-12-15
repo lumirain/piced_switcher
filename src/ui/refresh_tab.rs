@@ -464,6 +464,7 @@ impl RefreshTab {
                             .stick_to_bottom(true)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 5.0;
                                 if self.logs.is_empty() {
                                     ui.label(
                                         RichText::new(t(
@@ -472,7 +473,7 @@ impl RefreshTab {
                                             "Logs will appear here in real time.",
                                         ))
                                         .size(11.5)
-                                        .color(p.weak),
+                                        .color(p.hint),
                                     );
                                 }
                                 for log in &self.logs {

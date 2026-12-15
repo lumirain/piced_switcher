@@ -50,6 +50,24 @@ pub struct Palette {
     // ---- 次控件 ----
     pub control: Color32,
     pub control_hover: Color32,
+    /// 次按钮文字（不用近黑）。
+    pub control_text: Color32,
+
+    // ---- 导航 ----
+    /// 未选中导航主标题。
+    pub nav_text: Color32,
+    /// 未选中导航副标题。
+    pub nav_sub: Color32,
+    /// 选中导航副标题。
+    pub nav_sel_sub: Color32,
+
+    // ---- 徽章 / 提示 ----
+    /// 中性徽章底色（待处理、跳过）。
+    pub badge_bg: Color32,
+    /// 中性徽章文字。
+    pub badge_text: Color32,
+    /// 占位与说明文字（日志空态等）。
+    pub hint: Color32,
 
     // ---- 其他 ----
     pub shadow: Color32,
@@ -118,6 +136,13 @@ impl Palette {
                 on_accent: Color32::WHITE,
                 control: overlay(surface, Color32::WHITE, 18),
                 control_hover: overlay(surface, Color32::WHITE, 28),
+                control_text: rgb(0xE5, 0xEA, 0xF3),
+                nav_text: rgb(0xED, 0xF1, 0xF8),
+                nav_sub: rgb(0x9A, 0xA7, 0xBC),
+                nav_sel_sub: rgb(0xA8, 0xBD, 0xD9),
+                badge_bg: rgb(0x1F, 0x2A, 0x3C),
+                badge_text: rgb(0x9A, 0xA7, 0xBC),
+                hint: rgb(0x6B, 0x7A, 0x8D),
                 shadow: rgba(0, 0, 0, 96),
                 glow_a: rgba(59, 130, 246, 20),
                 glow_b: rgba(139, 92, 246, 8),
@@ -128,36 +153,44 @@ impl Palette {
             }
         } else {
             let surface = Color32::WHITE;
-            let accent = rgb(0x0C, 0x6C, 0xF0);
-            let danger = rgb(0xDC, 0x26, 0x26);
-            let ink = rgb(0x0F, 0x17, 0x2A);
             Self {
                 dark,
-                text: rgb(0x16, 0x20, 0x2F),
-                weak: rgb(0x5A, 0x68, 0x79),
-                muted: rgb(0x8A, 0x96, 0xA8),
-                bg_top: rgb(0xF4, 0xF8, 0xFD),
-                bg_bottom: rgb(0xFC, 0xFD, 0xFF),
+                // 文字三档都往下压一档，白底上不再出现近黑字。
+                text: rgb(0x26, 0x30, 0x3F),
+                weak: rgb(0x55, 0x62, 0x74),
+                muted: rgb(0x8B, 0x98, 0xAB),
+                // 背景去青，改成中性微灰。
+                bg_top: rgb(0xF7, 0xF8, 0xFA),
+                bg_bottom: rgb(0xFA, 0xFB, 0xFC),
                 surface,
-                surface_alt: rgb(0xF4, 0xF7, 0xFC),
-                inset: rgb(0xF0, 0xF4, 0xFA),
-                inset_hover: rgb(0xE7, 0xEE, 0xF8),
-                stroke: overlay(surface, ink, 14),
-                stroke_control: overlay(surface, ink, 30),
-                accent,
-                accent_hover: rgb(0x1B, 0x77, 0xF2),
-                accent_soft: overlay(surface, accent, 26),
-                accent_text: rgb(0x11, 0x66, 0xDC),
+                surface_alt: rgb(0xF5, 0xF7, 0xFA),
+                inset: rgb(0xF1, 0xF4, 0xF8),
+                inset_hover: rgb(0xE9, 0xED, 0xF3),
+                stroke: rgb(0xEF, 0xF1, 0xF4),
+                stroke_control: rgb(0xE2, 0xE8, 0xF0),
+                // 品牌蓝收到沉稳的 #2563EB，不用亮天蓝。
+                accent: rgb(0x25, 0x63, 0xEB),
+                accent_hover: rgb(0x3B, 0x78, 0xF0),
+                accent_soft: rgb(0xEA, 0xF2, 0xFE),
+                accent_text: rgb(0x1D, 0x4E, 0xD8),
                 on_accent: Color32::WHITE,
                 control: surface,
-                control_hover: rgb(0xF1, 0xF5, 0xFD),
-                shadow: rgba(30, 58, 110, 34),
-                glow_a: rgba(120, 170, 255, 64),
-                glow_b: rgba(186, 150, 255, 26),
-                track: overlay(surface, ink, 24),
-                danger,
-                danger_soft: overlay(surface, danger, 18),
-                row_alt: overlay(surface, ink, 8),
+                control_hover: rgb(0xF5, 0xF7, 0xFA),
+                control_text: rgb(0x3A, 0x46, 0x58),
+                nav_text: rgb(0x3D, 0x4A, 0x5C),
+                nav_sub: rgb(0x8B, 0x98, 0xAB),
+                nav_sel_sub: rgb(0x64, 0x74, 0x8B),
+                badge_bg: rgb(0xF1, 0xF4, 0xF8),
+                badge_text: rgb(0x64, 0x74, 0x8B),
+                hint: rgb(0x94, 0xA3, 0xB8),
+                shadow: rgba(15, 23, 42, 26),
+                // 极低饱和的灰蓝氛围光，不铺色。
+                glow_a: rgba(148, 163, 184, 28),
+                glow_b: Color32::TRANSPARENT,
+                track: rgb(0xE8, 0xEB, 0xF0),
+                danger: rgb(0xD6, 0x45, 0x45),
+                danger_soft: rgb(0xFC, 0xEF, 0xEF),
+                row_alt: rgb(0xF5, 0xF7, 0xFA),
             }
         }
     }
@@ -273,6 +306,6 @@ pub fn status_color(status: &crate::markdown::FileStatus, dark: bool) -> Color32
         crate::markdown::FileStatus::Success => Color32::from_rgb(0x2F, 0xB3, 0x7A),
         crate::markdown::FileStatus::Failed => p.danger,
         crate::markdown::FileStatus::Processing => p.accent_text,
-        crate::markdown::FileStatus::Skipped | crate::markdown::FileStatus::Pending => p.weak,
+        crate::markdown::FileStatus::Skipped | crate::markdown::FileStatus::Pending => p.badge_text,
     }
 }

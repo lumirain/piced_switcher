@@ -183,7 +183,7 @@ pub fn ghost_button(ui: &mut Ui, text: &str) -> bool {
         text,
         p.control,
         p.control_hover,
-        p.text,
+        p.control_text,
         Stroke::new(1.0_f32, p.stroke_control),
     )
 }
@@ -252,7 +252,7 @@ pub fn icon_button(ui: &mut Ui, kind: IconKind, tooltip: &str) -> bool {
     let c = rect.center();
     match kind {
         IconKind::Sun => paint_sun(ui.painter(), c, color),
-        IconKind::Moon => paint_moon(ui.painter(), c, color),
+        IconKind::Moon => paint_moon(ui.painter(), c, color, fill),
     }
     resp.clicked()
 }
@@ -267,15 +267,10 @@ fn paint_sun(painter: &egui::Painter, center: Pos2, color: Color32) {
     }
 }
 
-fn paint_moon(painter: &egui::Painter, center: Pos2, color: Color32) {
-    // 用一段圆弧勾出月牙轮廓。
-    let mut points = Vec::with_capacity(20);
-    for i in 0..=18 {
-        let t = i as f32 / 18.0;
-        let angle = 60.0_f32.to_radians() + t * 240.0_f32.to_radians();
-        points.push(center + Vec2::new(angle.cos(), angle.sin()) * 7.2);
-    }
-    painter.add(egui::Shape::line(points, Stroke::new(1.9_f32, color)));
+fn paint_moon(painter: &egui::Painter, center: Pos2, color: Color32, bg: Color32) {
+    // 实心圆挖掉一个偏移圆，得到一眼可辨的月牙，而不是一段像字母 C 的圆弧。
+    painter.circle_filled(center, 6.6, color);
+    painter.circle_filled(center + Vec2::new(3.0, -2.6), 5.7, bg);
 }
 
 /// 中 / EN 语言切换。
@@ -387,18 +382,14 @@ pub fn nav_item(ui: &mut Ui, selected: bool, title: &str, subtitle: &str) -> boo
         Align2::LEFT_CENTER,
         title,
         FontId::proportional(14.0),
-        if selected { p.accent_text } else { p.text },
+        if selected { p.accent } else { p.nav_text },
     );
     painter.text(
         Pos2::new(rect.left() + 14.0, rect.center().y + 10.5),
         Align2::LEFT_CENTER,
         subtitle,
         FontId::proportional(10.8),
-        if selected {
-            Palette::alpha(p.accent_text, 205)
-        } else {
-            p.weak
-        },
+        if selected { p.nav_sel_sub } else { p.nav_sub },
     );
 
     resp.clicked()
@@ -435,6 +426,8 @@ pub fn pill(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let p = Palette::of(ui);
     let (bg, fg) = if color == p.accent {
         (p.accent_soft, p.accent_text)
+    } else if color == p.badge_text || color == p.weak || color == p.muted {
+        (p.badge_bg, p.badge_text)
     } else {
         (Palette::mix(p.surface, color, 30), color)
     };
