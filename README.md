@@ -1,5 +1,7 @@
 # Piced Switcher
 
+<img src="assets/icon-256.png" width="72" align="right" alt="Piced Switcher 图标">
+
 Markdown 图床切换器桌面端，Rust + eframe/egui 重构版本，支持网络图片、本地图片在图床与本地目录之间转换。
 
 ## 功能
@@ -11,7 +13,7 @@ Markdown 图床切换器桌面端，Rust + eframe/egui 重构版本，支持网�
 - 管理 GitHub、Gitee、GitLab、EasyImage、通用 API 五类图床配置；
 - 并发上传、进度展示、任务取消、连接测试、文件名模板预览；
 - 配置文件存放在程序目录 `config` 下并用 AES-256-GCM 加密，自动读取旧版 `~/.piced-switcher-desktop/config.json` 并迁移；
-- 浅色 / 暗色双主题（顶栏图标一键切换），液态玻璃（Liquid Glass）界面：渐变光晕背景 + 半透明毛玻璃卡片；
+- 浅色 / 暗色双主题（顶栏图标一键切换），整套配色由主题 token 驱动：暗色靠表面明度差分层次、单一色相背景，浅色为白卡 + 柔和投影，窗口标题栏跟随主题；
 - 中文 / English 界面实时切换，语言与主题偏好随配置保存。
 
 ## 界面预览
@@ -35,6 +37,38 @@ Markdown 图床切换器桌面端，Rust + eframe/egui 重构版本，支持网�
 链接整理页：统计本地 / 网络图片与来源图床，一键下载旧图后重新上传并清理：
 
 ![链接整理](docs/screenshots/refresh.png)
+
+
+## 主题与配色
+
+界面所有颜色来自 `src/ui/theme.rs` 的 `Palette`，只有一套强调色（品牌蓝），次控件与徽章都从它派生。暗色下卡片与背景只差一档明度，1px 描边几乎不可见；浅色下靠白卡 + 柔和投影浮起。
+
+| Token | 角色 | 暗色 | 浅色 |
+| --- | --- | --- | --- |
+| `bg_top` / `bg_bottom` | 页面背景渐变 | `#0D1420` → `#0A0F19` | `#F4F8FD` → `#FCFDFF` |
+| `surface` | 卡片 / 侧栏 | `#151E2E` | `#FFFFFF` |
+| `surface_alt` | 次级表面 / 悬停 | `#1A2437` | `#F4F7FC` |
+| `inset` / `inset_hover` | 输入框、下拉框、日志框 | `#1F2A3C` / `#263348` | `#F0F4FA` / `#E7EEF8` |
+| `stroke` / `stroke_control` | 卡片描边 / 控件描边 | `#202938` / `#27303E` | `#F2F2F3` / `#E3E4E6` |
+| `text` / `weak` / `muted` | 文字三档 | `#EDF1F8` / `#9AA7BC` / `#64748B` | `#16202F` / `#5A6879` / `#8A96A8` |
+| `accent` / `accent_hover` | 主按钮、进度条 | `#3B82F6` | `#0C6CF0` |
+| `accent_soft` / `accent_text` | 徽章、选中导航 | `#1B2D4C` / `#7CB3FF` | `#E6F0FD` / `#1166DC` |
+| `control` / `control_hover` | 次按钮 | `#262E3D` / `#2F3745` | `#FFFFFF` / `#F1F5FD` |
+| `track` | 进度条轨道 | `#2D3543` | `#E8E9EB` |
+| `danger` / `danger_soft` | 清空、删除 | `#F87171` / `#302836` | `#DC2626` / `#FDF0F0` |
+
+圆角分三档：卡片 12px、按钮与输入框 8px、标签与徽章 6px。所有色块都是**不透明色**（由 `Palette::mix` 预先混合），避免半透明叠加在不同渲染后端被放大成“灰紫块”。
+
+按控件看：
+
+- 卡片：暗色 `surface` + 1px 近乎不可见的描边 + 极弱投影；浅色白底 + 18px 柔和投影，不再有顶部高光条；
+- 主按钮：两个主按钮统一品牌蓝实色 + 白字，去掉了双层描边，hover 提亮一档；
+- 次按钮：`control` 底色 + 细描边，hover 只提亮填充；下拉框与输入框统一用更深的 `inset`，不再出现“一个灰块一个白框”；
+- 徽章与类型标签：强调色 16% 底 + 亮蓝文字，`GitHub`、文件计数都按这套；
+- 左侧导航：选中项为强调色淡底 + 蓝色文字 + 左侧 3px 指示条，不再用实色块勾亮边；
+- 「清空」：次要底色 + 警示色文字，两个主题都做了危险态区分；
+- 进度条：轨道压低到几乎不抢视线，填充走品牌蓝；
+- 日志框：空态只留 58px 高，有日志才撑到 108px。
 
 ## 界面流程
 
@@ -134,7 +168,9 @@ target/release/piced-switcher.exe
 GitHub Actions 会在 `main` 分支或 Tag 推送时构建：
 
 - `piced-switcher-windows-x64-portable.zip`：解压即用；
-- `piced-switcher-windows-x64-setup.exe`：NSIS 安装版本。
+- `piced-switcher-windows-x64-setup.exe`：NSIS 安装版本，安装界面中文 / English 双语可选。
+
+安装脚本 `installer/installer.nsi` 必须以 **UTF-8 with BOM** 保存：NSIS 只有看到 BOM 才按 UTF-8 解析脚本，否则会按系统 ANSI 代码页读取，自定义中文文案（完成页「运行 Piced Switcher」勾选项、卸载提示等）会显示成乱码。CI 里加了 `Verify installer encoding` 步骤做硬校验。
 
 ## 安全说明
 

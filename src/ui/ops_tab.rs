@@ -194,7 +194,7 @@ impl OpsTab {
                 if glass::ghost_button(ui, t(lang, "添加目录", "Add folder")) {
                     self.pick_directory(lang);
                 }
-                if glass::ghost_button(ui, t(lang, "清空", "Clear")) {
+                if glass::danger_ghost(ui, t(lang, "清空", "Clear")) {
                     self.files.clear();
                     self.progress = (0, 0);
                 }
@@ -260,12 +260,15 @@ impl OpsTab {
     fn profile_picker(&mut self, ui: &mut Ui, manager: &ConfigManager, lang: Lang) {
         let p = Palette::of(ui);
         let profiles = manager.profiles().to_vec();
-        if let Some(profile) = self
+        let picked = self
             .profile_id
             .as_ref()
-            .and_then(|id| manager.get_profile(id))
-        {
-            glass::pill(ui, profile.piced_type.label(lang), p.accent);
+            .and_then(|id| manager.get_profile(id));
+        let picked = picked.map(|profile| profile.piced_type.label(lang));
+        // 右到左布局：先加的在最右，视觉顺序为「目标图床 · 下拉框 · 类型标签」。
+        if let Some(label) = picked {
+            glass::pill(ui, label, p.accent);
+            ui.add_space(8.0);
         }
         egui::ComboBox::from_id_salt("target-profile")
             .selected_text(self.selected_profile_label(manager, lang))
@@ -279,6 +282,7 @@ impl OpsTab {
                     );
                 }
             });
+        ui.add_space(8.0);
         ui.label(
             RichText::new(t(lang, "目标图床", "Target host"))
                 .size(11.5)
@@ -388,10 +392,11 @@ impl OpsTab {
                         });
                     });
                     ui.add_space(6.0);
+                    let log_height = if self.logs.is_empty() { 58.0 } else { 108.0 };
                     glass::inset(ui, |ui| {
                         egui::ScrollArea::vertical()
-                            .max_height(96.0)
-                            .min_scrolled_height(96.0)
+                            .max_height(log_height)
+                            .min_scrolled_height(log_height)
                             .stick_to_bottom(true)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {

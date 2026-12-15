@@ -4,7 +4,7 @@ use crate::markdown::{FileStatus, MarkdownFile};
 use crate::tasks::runner::ManagerSnapshot;
 use crate::tasks::{runner, SharedTaskState, TaskEvent};
 use crate::ui::glass;
-use crate::ui::theme::{status_color, Palette};
+use crate::ui::theme::{radius, status_color, Palette};
 use egui::{Color32, Frame, Label, Margin, RichText, Rounding, Ui};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -193,17 +193,13 @@ impl RefreshTab {
 
         for (index, file) in self.files.iter().enumerate() {
             let fill = if index % 2 == 0 {
-                if p.dark {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 10)
-                } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 155)
-                }
+                p.row_alt
             } else {
                 Color32::TRANSPARENT
             };
             Frame::none()
                 .fill(fill)
-                .rounding(Rounding::same(12.0))
+                .rounding(Rounding::same(radius::CONTROL))
                 .inner_margin(Margin::symmetric(10.0, 7.0))
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
@@ -283,7 +279,7 @@ impl RefreshTab {
                 if glass::ghost_button(ui, t(lang, "添加目录", "Add folder")) {
                     self.pick_directory(manager, lang);
                 }
-                if glass::ghost_button(ui, t(lang, "清空", "Clear")) {
+                if glass::danger_ghost(ui, t(lang, "清空", "Clear")) {
                     self.files.clear();
                     self.progress = (0, 0);
                 }
@@ -335,6 +331,7 @@ impl RefreshTab {
             .and_then(|id| manager.get_profile(id))
         {
             glass::pill(ui, profile.piced_type.label(lang), p.accent);
+            ui.add_space(8.0);
         }
         egui::ComboBox::from_id_salt("refresh-profile")
             .selected_text(self.selected_profile_label(manager, lang))

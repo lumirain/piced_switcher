@@ -51,6 +51,20 @@ jobs:
           Copy-Item target\release\piced-switcher.exe dist\portable\piced-switcher.exe
           Compress-Archive -Path dist\portable\* -DestinationPath dist\piced-switcher-windows-x64-portable.zip -Force
 
+      - name: Verify installer encoding
+        shell: pwsh
+        run: |
+          # NSIS 只有在脚本带 UTF-8 BOM 时才按 UTF-8 解析，否则按系统 ANSI 代码页读取，
+          # 中文文案会在安装界面上变成乱码。这里做一次硬校验，避免回退。
+          $bytes = [System.IO.File]::ReadAllBytes("installer/installer.nsi")
+          if ($bytes[0] -ne 0xEF -or $bytes[1] -ne 0xBB -or $bytes[2] -ne 0xBF) {
+            throw "installer.nsi 缺少 UTF-8 BOM，中文文案会乱码"
+          }
+          $nonAscii = ($bytes | Where-Object { $_ -gt 0x7F }).Count
+          if ($nonAscii -lt 20) {
+            throw "installer.nsi 中没有检测到非 ASCII 文案，可能被改回了纯英文"
+          }
+
       - name: Install NSIS
         run: choco install nsis -y --no-progress
 

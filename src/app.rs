@@ -5,7 +5,9 @@ use crate::ui::glass::{self, IconKind};
 use crate::ui::ops_tab::{OpsMode, OpsTab};
 use crate::ui::refresh_tab::RefreshTab;
 use crate::ui::theme::{apply_theme, Palette};
-use egui::{CentralPanel, Frame, Margin, RichText, SidePanel, TopBottomPanel};
+use egui::{
+    CentralPanel, Frame, Margin, RichText, SidePanel, SystemTheme, TopBottomPanel, ViewportCommand,
+};
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 enum Tab {
@@ -27,6 +29,8 @@ pub struct PicedApp {
     lang: Lang,
     icon: Option<egui::TextureHandle>,
     icon_tried: bool,
+    /// 已下发给系统的标题栏主题，避免每帧重复发送。
+    system_theme: Option<bool>,
 }
 
 impl PicedApp {
@@ -43,6 +47,7 @@ impl PicedApp {
             lang,
             icon: None,
             icon_tried: false,
+            system_theme: None,
         }
     }
 
@@ -50,6 +55,20 @@ impl PicedApp {
         self.manager.config.ui_dark = self.dark_mode;
         self.manager.config.ui_language = self.lang.code().to_string();
         let _ = self.manager.save();
+    }
+
+    /// 让 Windows 标题栏跟随界面主题，避免暗色内容配白底标题栏。
+    fn sync_titlebar(&mut self, ctx: &egui::Context) {
+        if self.system_theme == Some(self.dark_mode) {
+            return;
+        }
+        self.system_theme = Some(self.dark_mode);
+        let theme = if self.dark_mode {
+            SystemTheme::Dark
+        } else {
+            SystemTheme::Light
+        };
+        ctx.send_viewport_cmd(ViewportCommand::SetTheme(theme));
     }
 
     fn ensure_icon(&mut self, ctx: &egui::Context) {
@@ -80,13 +99,13 @@ impl PicedApp {
             }))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    glass::logo(ui, icon.as_ref(), 28.0);
+                    glass::logo(ui, icon.as_ref(), 30.0);
                     ui.add_space(4.0);
                     ui.vertical(|ui| {
                         ui.add_space(1.0);
                         ui.label(
                             RichText::new("Piced Switcher")
-                                .size(15.5)
+                                .size(15.0)
                                 .strong()
                                 .color(p.text),
                         );
@@ -142,6 +161,7 @@ impl PicedApp {
                     ui.label(
                         RichText::new(t(lang, "工作模式", "WORKFLOW"))
                             .size(10.5)
+                            .strong()
                             .color(p.weak),
                     );
                     ui.add_space(2.0);
@@ -177,6 +197,7 @@ impl PicedApp {
                     ui.label(
                         RichText::new(t(lang, "工具", "TOOLS"))
                             .size(10.5)
+                            .strong()
                             .color(p.weak),
                     );
                     ui.add_space(2.0);
@@ -196,6 +217,7 @@ impl PicedApp {
                     ui.label(
                         RichText::new(t(lang, "设置", "SETTINGS"))
                             .size(10.5)
+                            .strong()
                             .color(p.weak),
                     );
                     ui.add_space(2.0);
@@ -223,6 +245,7 @@ impl eframe::App for PicedApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         apply_theme(ctx, self.dark_mode);
         glass::paint_background(ctx, self.dark_mode);
+        self.sync_titlebar(ctx);
         self.ensure_icon(ctx);
         self.top_bar(ctx);
         self.sidebar(ctx);

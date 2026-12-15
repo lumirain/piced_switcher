@@ -1,7 +1,7 @@
 use crate::i18n::t;
 use crate::markdown::MarkdownFile;
 use crate::ui::glass;
-use crate::ui::theme::{status_color, Palette};
+use crate::ui::theme::{radius, status_color, Palette};
 use egui::{Color32, Frame, Label, Margin, RichText, Rounding, Ui};
 
 pub fn show_files_table(ui: &mut Ui, files: &[MarkdownFile], lang: crate::i18n::Lang) {
@@ -38,18 +38,14 @@ pub fn show_files_table(ui: &mut Ui, files: &[MarkdownFile], lang: crate::i18n::
 
     for (index, file) in files.iter().enumerate() {
         let fill = if index % 2 == 0 {
-            if p.dark {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 10)
-            } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 155)
-            }
+            p.row_alt
         } else {
             Color32::TRANSPARENT
         };
 
         Frame::none()
             .fill(fill)
-            .rounding(Rounding::same(12.0))
+            .rounding(Rounding::same(radius::CONTROL))
             .inner_margin(Margin::symmetric(10.0, 7.0))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());

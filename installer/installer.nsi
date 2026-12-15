@@ -1,4 +1,4 @@
-; NSIS 安装脚本：Piced Switcher（简体中文 / English 双语，安装时可选语言）
+﻿; NSIS 安装脚本：Piced Switcher（简体中文 / English 双语，安装时可选语言）
 Unicode true
 ManifestDPIAware true
 
@@ -8,7 +8,7 @@ ManifestDPIAware true
 
 !define APP_NAME "Piced Switcher"
 !define APP_EXE "piced-switcher.exe"
-!define APP_VERSION "0.3.0"
+!define APP_VERSION "0.3.1"
 !define APP_PUBLISHER "lumirain"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\piced-switcher"
 
@@ -23,7 +23,7 @@ SetCompressor /SOLID lzma
 BrandingText "${APP_NAME} ${APP_VERSION}"
 
 ; ---- 版本信息（安装包文件属性） ----
-VIProductVersion "0.3.0.0"
+VIProductVersion "0.3.1.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "FileDescription" "Markdown 图床切换器 / Markdown image host switcher"
 VIAddVersionKey "CompanyName" "${APP_PUBLISHER}"
@@ -36,7 +36,6 @@ VIAddVersionKey "FileVersion" "${APP_VERSION}"
 !define MUI_ICON "..\assets\icon.ico"
 !define MUI_UNICON "..\assets\icon.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "$(FINISH_RUN_TEXT)"
 
 ; ---- 语言选择：每次安装都提示，默认跟随上一次选择 ----
 !define MUI_LANGDLL_ALWAYSSHOW
@@ -62,8 +61,6 @@ LangString SHORTCUT_GROUP ${LANG_SIMPCHINESE} "Piced Switcher"
 LangString SHORTCUT_GROUP ${LANG_ENGLISH} "Piced Switcher"
 LangString SHORTCUT_NAME ${LANG_SIMPCHINESE} "Piced Switcher"
 LangString SHORTCUT_NAME ${LANG_ENGLISH} "Piced Switcher"
-LangString FINISH_RUN_TEXT ${LANG_SIMPCHINESE} "立即运行 Piced Switcher"
-LangString FINISH_RUN_TEXT ${LANG_ENGLISH} "Run Piced Switcher now"
 LangString UNINST_DISPLAY ${LANG_SIMPCHINESE} "Piced Switcher（Markdown 图床切换器）"
 LangString UNINST_DISPLAY ${LANG_ENGLISH} "Piced Switcher (Markdown image host switcher)"
 LangString UNINST_MSG ${LANG_SIMPCHINESE} "将卸载 Piced Switcher。是否继续？"

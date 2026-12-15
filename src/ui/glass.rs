@@ -1,11 +1,15 @@
-//! 液态玻璃视觉组件：渐变光晕背景、玻璃卡片、胶囊导航、胶囊按钮与进度条。
+//! 视觉组件：背景、卡片、按钮、导航、进度条等。
+//!
+//! 所有颜色都从 [`Palette`] 取，避免各处硬编码；圆角统一走 [`radius`] 三档。
 
-use crate::ui::theme::Palette;
+use crate::ui::theme::{radius, Palette};
 use egui::{
     Align2, Color32, FontId, Margin, Pos2, Rect, Response, Rounding, Sense, Stroke, Ui, Vec2,
 };
 
-/// 绘制整窗背景：竖向渐变 + 三团彩色光晕，形成玻璃背后的“折射层”。
+/// 绘制整窗背景：单一色相的极弱竖向渐变 + 两团低透明度柔光。
+///
+/// 暗色下不再铺蓝 / 紫 / 青三色，只在左上留主色相、右下角留一点点点缀色。
 pub fn paint_background(ctx: &egui::Context, dark: bool) {
     let p = Palette::new(dark);
     let painter = ctx.layer_painter(egui::LayerId::background());
@@ -24,21 +28,15 @@ pub fn paint_background(ctx: &egui::Context, dark: bool) {
     let h = rect.height();
     glow(
         &painter,
-        Pos2::new(rect.left() + w * 0.16, rect.top() + h * 0.02),
-        w * 0.42,
+        Pos2::new(rect.left() + w * 0.10, rect.top() - h * 0.06),
+        w * 0.40,
         p.glow_a,
     );
     glow(
         &painter,
-        Pos2::new(rect.right() - w * 0.02, rect.top() + h * 0.34),
-        w * 0.36,
+        Pos2::new(rect.right() - w * 0.04, rect.bottom() + h * 0.02),
+        w * 0.18,
         p.glow_b,
-    );
-    glow(
-        &painter,
-        Pos2::new(rect.left() + w * 0.44, rect.bottom() + h * 0.06),
-        w * 0.5,
-        p.glow_c,
     );
 }
 
@@ -60,40 +58,163 @@ fn glow(painter: &egui::Painter, center: Pos2, radius: f32, color: Color32) {
     painter.add(egui::Shape::mesh(mesh));
 }
 
-/// 玻璃卡片容器。
+/// 卡片容器：暗色靠表面明度差，浅色靠白底 + 柔和投影。
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let p = Palette::of(ui);
-    let inner = egui::Frame::none()
-        .fill(p.glass)
-        .stroke(Stroke::new(1.0_f32, p.stroke))
-        .rounding(Rounding::same(20.0))
-        .inner_margin(Margin::same(16.0))
-        .shadow(egui::epaint::Shadow {
-            offset: Vec2::new(0.0, 10.0),
-            blur: 26.0,
+    let shadow = if p.dark {
+        egui::epaint::Shadow {
+            offset: Vec2::new(0.0, 2.0),
+            blur: 10.0,
+            spread: 0.0,
+            color: Palette::alpha(Color32::BLACK, 70),
+        }
+    } else {
+        egui::epaint::Shadow {
+            offset: Vec2::new(0.0, 6.0),
+            blur: 18.0,
             spread: 0.0,
             color: p.shadow,
-        })
+        }
+    };
+    egui::Frame::none()
+        .fill(p.surface)
+        .stroke(Stroke::new(1.0_f32, p.stroke))
+        .rounding(Rounding::same(radius::CARD))
+        .inner_margin(Margin::same(16.0))
+        .shadow(shadow)
         .show(ui, |ui| {
             // 卡片统一铺满可用宽度，避免每张卡宽度参差。
             ui.set_min_width(ui.available_width());
             add(ui)
-        });
+        })
+        .inner
+}
 
-    // 顶部高光：液态玻璃的“反光边”。
-    let rect = inner.response.rect;
-    let inset = 18.0;
-    let y = rect.top() + 0.6;
-    let sheen = Palette::alpha(Color32::WHITE, if p.dark { 70 } else { 200 });
-    ui.painter().line_segment(
-        [
-            egui::pos2(rect.left() + inset, y),
-            egui::pos2(rect.right() - inset, y),
-        ],
-        Stroke::new(1.0_f32, sheen),
-    );
+/// 卡内凹陷区域（日志、路径、表格底）。
+pub fn inset<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let p = Palette::of(ui);
+    egui::Frame::none()
+        .fill(p.inset)
+        .stroke(Stroke::new(1.0_f32, p.stroke_control))
+        .rounding(Rounding::same(radius::CONTROL))
+        .inner_margin(Margin::symmetric(12.0, 10.0))
+        .show(ui, add)
+        .inner
+}
 
-    inner.inner
+/// 统一按钮：同一套几何，只换填充 / 文字 / 描边。
+fn button_with(
+    ui: &mut Ui,
+    text: &str,
+    fill: Color32,
+    hover: Color32,
+    text_color: Color32,
+    stroke: Stroke,
+) -> bool {
+    let mut clicked = false;
+    ui.scope(|ui| {
+        {
+            let widgets = &mut ui.style_mut().visuals.widgets;
+            for state in [
+                &mut widgets.inactive,
+                &mut widgets.hovered,
+                &mut widgets.active,
+                &mut widgets.open,
+            ] {
+                state.weak_bg_fill = fill;
+                state.bg_fill = fill;
+                state.bg_stroke = stroke;
+                state.expansion = 0.0;
+                state.rounding = Rounding::same(radius::CONTROL);
+            }
+            widgets.hovered.weak_bg_fill = hover;
+            widgets.hovered.bg_fill = hover;
+            widgets.active.weak_bg_fill = hover;
+            widgets.active.bg_fill = hover;
+        }
+        let response = ui.add(
+            egui::Button::new(egui::RichText::new(text).color(text_color).size(14.0))
+                .stroke(stroke)
+                .rounding(Rounding::same(radius::CONTROL))
+                .min_size(Vec2::new(0.0, 34.0)),
+        );
+        clicked = response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked();
+    });
+    clicked
+}
+
+/// 主按钮：全界面统一品牌蓝 + 白字。
+pub fn primary_button(ui: &mut Ui, text: &str) -> bool {
+    let p = Palette::of(ui);
+    button_with(
+        ui,
+        text,
+        p.accent,
+        p.accent_hover,
+        p.on_accent,
+        Stroke::NONE,
+    )
+}
+
+/// 主按钮，可禁用（例如没有改动时的「保存」）。
+pub fn primary_button_enabled(ui: &mut Ui, text: &str, enabled: bool) -> bool {
+    if enabled {
+        return primary_button(ui, text);
+    }
+    let p = Palette::of(ui);
+    ui.add_enabled(
+        false,
+        egui::Button::new(egui::RichText::new(text).color(p.muted).size(14.0))
+            .fill(Palette::alpha(p.text, if p.dark { 10 } else { 12 }))
+            .stroke(Stroke::new(1.0_f32, p.stroke))
+            .rounding(Rounding::same(radius::CONTROL))
+            .min_size(Vec2::new(0.0, 34.0)),
+    )
+    .clicked()
+}
+
+/// 次按钮：半透明白（浅色为白底）。
+pub fn ghost_button(ui: &mut Ui, text: &str) -> bool {
+    let p = Palette::of(ui);
+    button_with(
+        ui,
+        text,
+        p.control,
+        p.control_hover,
+        p.text,
+        Stroke::new(1.0_f32, p.stroke_control),
+    )
+}
+
+/// 破坏性但不需要强烈强调的操作（如「清空」）：次要底色 + 警示文字。
+pub fn danger_ghost(ui: &mut Ui, text: &str) -> bool {
+    let p = Palette::of(ui);
+    button_with(
+        ui,
+        text,
+        p.control,
+        Palette::mix(p.surface, p.danger, if p.dark { 26 } else { 14 }),
+        p.danger,
+        Stroke::new(1.0_f32, p.stroke_control),
+    )
+}
+
+/// 危险操作按钮（删除、取消任务）。
+pub fn danger_button(ui: &mut Ui, text: &str) -> bool {
+    let p = Palette::of(ui);
+    button_with(
+        ui,
+        text,
+        p.danger_soft,
+        Palette::alpha(p.danger, if p.dark { 48 } else { 36 }),
+        p.danger,
+        Stroke::new(
+            1.0_f32,
+            Palette::alpha(p.danger, if p.dark { 90 } else { 70 }),
+        ),
+    )
 }
 
 /// 顶栏图标按钮（太阳 / 月亮）。
@@ -105,27 +226,29 @@ pub enum IconKind {
 
 pub fn icon_button(ui: &mut Ui, kind: IconKind, tooltip: &str) -> bool {
     let p = Palette::of(ui);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
     let resp = resp
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(tooltip.to_string());
 
     let fill = if resp.hovered() {
-        if p.dark {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 26)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 240)
-        }
-    } else if p.dark {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+        p.control_hover
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 200)
+        p.control
     };
-    ui.painter().rect_filled(rect, Rounding::same(10.0), fill);
     ui.painter()
-        .rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, p.stroke));
+        .rect_filled(rect, Rounding::same(radius::CONTROL), fill);
+    ui.painter().rect_stroke(
+        rect,
+        Rounding::same(radius::CONTROL),
+        Stroke::new(1.0_f32, p.stroke_control),
+    );
 
-    let color = if resp.hovered() { p.accent } else { p.text };
+    let color = if resp.hovered() {
+        p.accent_text
+    } else {
+        p.text
+    };
     let c = rect.center();
     match kind {
         IconKind::Sun => paint_sun(ui.painter(), c, color),
@@ -135,12 +258,12 @@ pub fn icon_button(ui: &mut Ui, kind: IconKind, tooltip: &str) -> bool {
 }
 
 fn paint_sun(painter: &egui::Painter, center: Pos2, color: Color32) {
-    painter.circle_filled(center, 4.4, color);
-    let stroke = Stroke::new(1.6_f32, color);
+    painter.circle_filled(center, 4.2, color);
+    let stroke = Stroke::new(1.5_f32, color);
     for i in 0..8 {
         let angle = std::f32::consts::TAU * i as f32 / 8.0;
         let dir = Vec2::new(angle.cos(), angle.sin());
-        painter.line_segment([center + dir * 7.0, center + dir * 9.6], stroke);
+        painter.line_segment([center + dir * 6.6, center + dir * 9.2], stroke);
     }
 }
 
@@ -150,9 +273,9 @@ fn paint_moon(painter: &egui::Painter, center: Pos2, color: Color32) {
     for i in 0..=18 {
         let t = i as f32 / 18.0;
         let angle = 60.0_f32.to_radians() + t * 240.0_f32.to_radians();
-        points.push(center + Vec2::new(angle.cos(), angle.sin()) * 7.6);
+        points.push(center + Vec2::new(angle.cos(), angle.sin()) * 7.2);
     }
-    painter.add(egui::Shape::line(points, Stroke::new(2.0_f32, color)));
+    painter.add(egui::Shape::line(points, Stroke::new(1.9_f32, color)));
 }
 
 /// 中 / EN 语言切换。
@@ -161,13 +284,9 @@ pub fn lang_switch(ui: &mut Ui, lang: crate::i18n::Lang) -> Option<crate::i18n::
     let p = Palette::of(ui);
     let mut chosen = None;
     egui::Frame::none()
-        .fill(if p.dark {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 14)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 205)
-        })
-        .stroke(Stroke::new(1.0_f32, p.stroke))
-        .rounding(Rounding::same(10.0))
+        .fill(p.control)
+        .stroke(Stroke::new(1.0_f32, p.stroke_control))
+        .rounding(Rounding::same(radius::CONTROL))
         .inner_margin(Margin::symmetric(3.0, 3.0))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -175,7 +294,7 @@ pub fn lang_switch(ui: &mut Ui, lang: crate::i18n::Lang) -> Option<crate::i18n::
                 for (value, label) in [(Lang::Zh, "中"), (Lang::En, "EN")] {
                     let selected = lang == value;
                     let text = egui::RichText::new(label).size(11.5).color(if selected {
-                        Color32::WHITE
+                        p.on_accent
                     } else {
                         p.weak
                     });
@@ -186,7 +305,7 @@ pub fn lang_switch(ui: &mut Ui, lang: crate::i18n::Lang) -> Option<crate::i18n::
                             Color32::TRANSPARENT
                         })
                         .stroke(Stroke::NONE)
-                        .rounding(Rounding::same(7.0))
+                        .rounding(Rounding::same(radius::TAG))
                         .min_size(Vec2::new(28.0, 22.0));
                     if ui.add(button).clicked() && !selected {
                         chosen = Some(value);
@@ -195,61 +314,6 @@ pub fn lang_switch(ui: &mut Ui, lang: crate::i18n::Lang) -> Option<crate::i18n::
             });
         });
     chosen
-}
-
-/// 卡内凹陷区域（日志、路径、表格底）。
-pub fn inset<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let p = Palette::of(ui);
-    egui::Frame::none()
-        .fill(p.inset)
-        .stroke(Stroke::new(1.0_f32, Palette::alpha(p.stroke, 90)))
-        .rounding(Rounding::same(14.0))
-        .inner_margin(Margin::symmetric(12.0, 10.0))
-        .show(ui, add)
-        .inner
-}
-
-pub fn primary_button(ui: &mut Ui, text: &str) -> bool {
-    let p = Palette::of(ui);
-    ui.add(
-        egui::Button::new(egui::RichText::new(text).color(Color32::WHITE).size(14.5))
-            .fill(p.accent)
-            .stroke(Stroke::new(1.0_f32, Palette::alpha(Color32::WHITE, 70)))
-            .rounding(Rounding::same(12.0))
-            .min_size(Vec2::new(0.0, 36.0)),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .clicked()
-}
-
-/// 主按钮，可禁用（例如没有改动时的「保存」）。
-pub fn primary_button_enabled(ui: &mut Ui, text: &str, enabled: bool) -> bool {
-    let p = Palette::of(ui);
-    let (fill, text_color, stroke_color) = if enabled {
-        (p.accent, Color32::WHITE, Palette::alpha(Color32::WHITE, 60))
-    } else {
-        // 禁用态用中性灰，保证浅色主题下文字依然可读。
-        let fill = if p.dark {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 16)
-        } else {
-            Color32::from_rgba_unmultiplied(15, 23, 42, 18)
-        };
-        (
-            fill,
-            Palette::alpha(p.weak, 190),
-            Palette::alpha(p.weak, 70),
-        )
-    };
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(egui::RichText::new(text).color(text_color).size(14.5))
-            .fill(fill)
-            .stroke(Stroke::new(1.0_f32, stroke_color))
-            .rounding(Rounding::same(12.0))
-            .min_size(Vec2::new(0.0, 36.0)),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .clicked()
 }
 
 /// 密码框旁的「显示 / 隐藏」眼睛按钮。
@@ -261,8 +325,11 @@ pub fn eye_toggle(ui: &mut Ui, visible: bool, show_tip: &str, hide_tip: &str) ->
         .on_hover_text(if visible { hide_tip } else { show_tip });
 
     if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, Rounding::same(8.0), Palette::alpha(p.accent, 30));
+        ui.painter().rect_filled(
+            rect,
+            Rounding::same(radius::TAG),
+            Palette::alpha(p.accent, 30),
+        );
     }
     let color = if resp.hovered() { p.accent } else { p.weak };
     let c = rect.center();
@@ -287,105 +354,48 @@ pub fn eye_toggle(ui: &mut Ui, visible: bool, show_tip: &str, hide_tip: &str) ->
     resp.clicked()
 }
 
-pub fn ghost_button(ui: &mut Ui, text: &str) -> bool {
-    let p = Palette::of(ui);
-    let (fill, border) = if p.dark {
-        (
-            Color32::from_rgba_unmultiplied(255, 255, 255, 18),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 42),
-        )
-    } else {
-        (
-            Color32::from_rgba_unmultiplied(255, 255, 255, 245),
-            Color32::from_rgba_unmultiplied(70, 100, 150, 80),
-        )
-    };
-    ui.add(
-        egui::Button::new(egui::RichText::new(text).color(p.text).size(14.0))
-            .fill(fill)
-            .stroke(Stroke::new(1.0_f32, border))
-            .rounding(Rounding::same(12.0))
-            .min_size(Vec2::new(0.0, 36.0)),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .clicked()
-}
-
-pub fn danger_button(ui: &mut Ui, text: &str) -> bool {
-    let red = Color32::from_rgb(255, 96, 92);
-    ui.add(
-        egui::Button::new(egui::RichText::new(text).color(red).size(14.0))
-            .fill(Palette::alpha(red, 34))
-            .stroke(Stroke::new(1.0_f32, Palette::alpha(red, 110)))
-            .rounding(Rounding::same(12.0))
-            .min_size(Vec2::new(0.0, 36.0)),
-    )
-    .clicked()
-}
-
-/// 侧栏胶囊导航项：圆点指示 + 主标题 + 副标题。
+/// 侧栏导航项：未选中为纯文字，选中为强调色 12~16% 底 + 左侧 3px 指示条。
 pub fn nav_item(ui: &mut Ui, selected: bool, title: &str, subtitle: &str) -> bool {
     let p = Palette::of(ui);
-    let size = Vec2::new(ui.available_width(), 54.0);
+    let size = Vec2::new(ui.available_width(), 52.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
 
     let bg = if selected {
-        Palette::alpha(p.accent, if p.dark { 52 } else { 34 })
+        p.accent_soft
     } else if resp.hovered() {
-        if p.dark {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 16)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 200)
-        }
+        p.surface_alt
     } else {
         Color32::TRANSPARENT
     };
 
     let painter = ui.painter();
     if bg != Color32::TRANSPARENT {
-        painter.rect_filled(rect, Rounding::same(14.0), bg);
+        painter.rect_filled(rect, Rounding::same(radius::CONTROL), bg);
     }
     if selected {
-        painter.rect_stroke(
-            rect,
-            Rounding::same(14.0),
-            Stroke::new(1.0_f32, Palette::alpha(p.accent, 150)),
+        // 左侧指示条，比圆点更安静也更易读。
+        let bar = Rect::from_min_size(
+            Pos2::new(rect.left() + 1.0, rect.top() + 12.0),
+            Vec2::new(3.0, rect.height() - 24.0),
         );
-    }
-
-    let dot = Pos2::new(rect.left() + 18.0, rect.center().y);
-    painter.circle_filled(
-        dot,
-        4.5,
-        if selected {
-            p.accent
-        } else {
-            Palette::alpha(p.weak, 130)
-        },
-    );
-    if selected {
-        painter.circle_filled(dot, 8.0, Palette::alpha(p.accent, 60));
+        painter.rect_filled(bar, Rounding::same(2.0), p.accent);
     }
 
     painter.text(
-        Pos2::new(rect.left() + 34.0, rect.center().y - 10.0),
+        Pos2::new(rect.left() + 14.0, rect.center().y - 9.5),
         Align2::LEFT_CENTER,
         title,
-        FontId::proportional(14.5),
-        p.text,
+        FontId::proportional(14.0),
+        if selected { p.accent_text } else { p.text },
     );
     painter.text(
-        Pos2::new(rect.left() + 34.0, rect.center().y + 11.0),
+        Pos2::new(rect.left() + 14.0, rect.center().y + 10.5),
         Align2::LEFT_CENTER,
         subtitle,
-        FontId::proportional(11.0),
+        FontId::proportional(10.8),
         if selected {
-            if p.dark {
-                Palette::alpha(Color32::WHITE, 205)
-            } else {
-                Palette::alpha(p.accent, 235)
-            }
+            Palette::alpha(p.accent_text, 205)
         } else {
             p.weak
         },
@@ -398,44 +408,44 @@ pub fn nav_item(ui: &mut Ui, selected: bool, title: &str, subtitle: &str) -> boo
 pub fn title(ui: &mut Ui, text: &str, subtitle: Option<&str>) {
     let p = Palette::of(ui);
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(text).size(16.5).strong().color(p.text));
+        ui.label(egui::RichText::new(text).size(16.0).strong().color(p.text));
         if let Some(sub) = subtitle {
             ui.label(egui::RichText::new(sub).size(12.0).color(p.weak));
         }
     });
 }
 
-/// 圆角进度条。
+/// 圆角进度条：轨道永远比填充安静。
 pub fn progress_bar(ui: &mut Ui, ratio: f32, dark: bool) {
     let p = Palette::new(dark);
-    let height = 10.0;
+    let height = 8.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-    let track = if dark {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 26)
-    } else {
-        Color32::from_rgba_unmultiplied(24, 46, 84, 26)
-    };
-    ui.painter()
-        .rect_filled(rect, Rounding::same(height / 2.0), track);
+    let rounding = Rounding::same(height / 2.0);
+    ui.painter().rect_filled(rect, rounding, p.track);
     let ratio = ratio.clamp(0.0, 1.0);
     if ratio > 0.0 {
         let width = (rect.width() * ratio).max(height);
         let fill = Rect::from_min_size(rect.min, Vec2::new(width, height));
-        ui.painter()
-            .rect_filled(fill, Rounding::same(height / 2.0), p.accent);
+        ui.painter().rect_filled(fill, rounding, p.accent);
     }
 }
 
-/// 胶囊标签（状态、数量）。
+/// 胶囊标签（状态、数量）。强调色标签自动走「淡蓝底 + 亮蓝字」。
 pub fn pill(ui: &mut Ui, text: &str, color: Color32) -> Response {
+    let p = Palette::of(ui);
+    let (bg, fg) = if color == p.accent {
+        (p.accent_soft, p.accent_text)
+    } else {
+        (Palette::mix(p.surface, color, 30), color)
+    };
     let font = FontId::proportional(11.5);
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
-    let size = galley.size() + Vec2::new(16.0, 8.0);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, fg);
+    let size = galley.size() + Vec2::new(15.0, 7.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter()
-        .rect_filled(rect, Rounding::same(9.0), Palette::alpha(color, 40));
+        .rect_filled(rect, Rounding::same(radius::TAG), bg);
     ui.painter()
-        .galley(rect.min + Vec2::new(8.0, 4.0), galley, color);
+        .galley(rect.min + Vec2::new(7.5, 3.5), galley, fg);
     resp
 }
 
@@ -453,13 +463,13 @@ pub fn logo(ui: &mut Ui, texture: Option<&egui::TextureHandle>, size: f32) {
         return;
     }
     ui.painter()
-        .rect_filled(rect, Rounding::same(size * 0.28), p.accent);
+        .rect_filled(rect, Rounding::same(size * 0.24), p.accent);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         "P",
         FontId::proportional(size * 0.55),
-        Color32::WHITE,
+        p.on_accent,
     );
 }
 
