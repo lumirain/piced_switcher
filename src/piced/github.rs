@@ -149,6 +149,15 @@ impl Uploader for GithubUploader {
     }
 
     /// 删除远端图片：先查 sha，再调用 Contents API 删除。
+    fn preview_url(&self, remote_filename: &str) -> Option<String> {
+        Some(format!(
+            "https://raw.githubusercontent.com/{}/{}/{}",
+            self.repository,
+            self.branch,
+            self.object_path(remote_filename.trim_start_matches('/'))
+        ))
+    }
+
     async fn delete(&self, image_url: &str) -> Result<(), AppError> {
         let object_path = remote_path_from_url(image_url, &self.branch)
             .ok_or_else(|| AppError::Upload(format!("无法从链接解析仓库路径：{image_url}")))?;

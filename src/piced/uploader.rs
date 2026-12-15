@@ -22,6 +22,13 @@ pub trait Uploader: Send + Sync {
         false
     }
 
+    /// 预估某个远端文件名对应的下载链接（不上传）。用于「链接整理」里判断
+    /// 原链接是否已经在目标位置：能预估的图床返回 Some，否则返回 None（不做跳过判断）。
+    fn preview_url(&self, remote_filename: &str) -> Option<String> {
+        let _ = remote_filename;
+        None
+    }
+
     /// 该图床是否支持删除远端图片。
     fn supports_delete(&self) -> bool {
         false

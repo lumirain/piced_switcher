@@ -44,12 +44,15 @@ impl PicedApp {
         // 调试构建下可用环境变量预置输入，方便无文件对话框的环境里做界面自测。
         #[cfg(debug_assertions)]
         seed_dev_inputs(&mut ops);
+        let mut refresh = RefreshTab::default();
+        #[cfg(debug_assertions)]
+        seed_dev_refresh_inputs(&mut refresh);
         Self {
             manager,
             ops,
-            refresh: RefreshTab::default(),
+            refresh,
             config: ConfigPanel::default(),
-            tab: Tab::default(),
+            tab: dev_start_tab(),
             dark_mode,
             lang,
             icon: None,
@@ -317,6 +320,30 @@ impl eframe::App for PicedApp {
             }
         }
 
+        // 链接整理页同样把状态条 / 日志放到真正的底部面板，内容区只占中间空间。
+        if self.tab == Tab::Refresh {
+            TopBottomPanel::bottom("refresh-status")
+                .frame(Frame::none().inner_margin(Margin {
+                    left: 6.0,
+                    right: 16.0,
+                    top: 0.0,
+                    bottom: 12.0,
+                }))
+                .show(ctx, |ui| {
+                    self.refresh.status_bar(ui, &mut self.manager, lang)
+                });
+            if self.refresh.show_logs {
+                TopBottomPanel::bottom("refresh-log")
+                    .frame(Frame::none().inner_margin(Margin {
+                        left: 6.0,
+                        right: 16.0,
+                        top: 0.0,
+                        bottom: 8.0,
+                    }))
+                    .show(ctx, |ui| self.refresh.log_panel(ui, lang));
+            }
+        }
+
         CentralPanel::default()
             .frame(Frame::none().inner_margin(Margin {
                 left: 6.0,
@@ -381,6 +408,62 @@ fn seed_dev_inputs(ops: &mut OpsTab) {
             ops.image_map.insert(base, shown);
         }
         ops.image_dir = Some(root);
+    }
+}
+
+/// 仅调试构建可用：`PICED_DEV_TAB=refresh` 让程序直接打开链接整理页。
+#[cfg(debug_assertions)]
+fn dev_start_tab() -> Tab {
+    match std::env::var("PICED_DEV_TAB").as_deref() {
+        Ok("refresh") => Tab::Refresh,
+        Ok("config") => Tab::Config,
+        Ok("local") => Tab::LocalToPiced,
+        Ok("download") => Tab::RemoteToLocal,
+        _ => Tab::default(),
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn dev_start_tab() -> Tab {
+    Tab::default()
+}
+
+/// 仅调试构建可用：`PICED_DEV_REFRESH_MD` / `PICED_DEV_REFRESH_IMAGE_DIR`
+/// 预置链接整理页的 Markdown 与图片文件夹，方便无文件对话框的环境做界面自测。
+#[cfg(debug_assertions)]
+fn seed_dev_refresh_inputs(refresh: &mut RefreshTab) {
+    if let Ok(path) = std::env::var("PICED_DEV_REFRESH_MD") {
+        if let Ok(content) = std::fs::read_to_string(&path) {
+            refresh.files.push(MarkdownFile::from_path(&path, content));
+        }
+    }
+    if let Ok(dir) = std::env::var("PICED_DEV_REFRESH_IMAGE_DIR") {
+        let root = std::path::PathBuf::from(&dir);
+        for entry in walkdir::WalkDir::new(&root).into_iter().flatten() {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let ext = path
+                .extension()
+                .and_then(|v| v.to_str())
+                .map(|v| v.to_lowercase())
+                .unwrap_or_default();
+            if !["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"].contains(&ext.as_str())
+            {
+                continue;
+            }
+            let shown = path.to_string_lossy().to_string();
+            let normalized = crate::util::path_name::normalize_local_reference(&shown);
+            let base = path
+                .file_name()
+                .and_then(|v| v.to_str())
+                .map(|v| v.to_lowercase())
+                .unwrap_or_default();
+            refresh.image_map.insert(normalized, shown.clone());
+            refresh.image_map.insert(base, shown);
+        }
+        refresh.image_dir = Some(root);
     }
 }
 

@@ -4,7 +4,7 @@ use crate::markdown::{parser, FileStatus, MarkdownFile};
 use crate::piced::{create_uploader, Uploader};
 use crate::tasks::model::{SharedTaskState, TaskEvent};
 use crate::util::path_name::{
-    basename_of, extract_filename, format_filename, join_relative, normalize_local_reference,
+    basename_of, extract_filename, format_filename, normalize_local_reference,
 };
 use reqwest::Client;
 use std::collections::HashMap;
@@ -212,7 +212,7 @@ async fn prepare_images(
                     .await
                     .map(|(data, filename, _content_type)| (data, filename))
             } else {
-                resolve_local(&url, &file.path, image_map).and_then(|path| {
+                resolve_local(&url, &file.path, image_map, None).and_then(|path| {
                     let shown = path.display().to_string();
                     let data = std::fs::read(&path).map_err(|e| AppError::io(&path, e))?;
                     Ok((data, basename_of(&shown)))
@@ -637,6 +637,7 @@ fn resolve_local(
     url: &str,
     md_path: &str,
     image_map: Option<&std::collections::HashMap<String, String>>,
+    extra_base: Option<&Path>,
 ) -> Result<PathBuf, AppError> {
     if let Some(map) = image_map {
         let normalized = normalize_local_reference(url);
@@ -659,6 +660,12 @@ fn resolve_local(
     let candidate = md_dir.join(normalize_local_reference(url));
     if candidate.exists() {
         return Ok(candidate);
+    }
+    if let Some(base) = extra_base {
+        let fallback = base.join(normalize_local_reference(url).trim_start_matches('/'));
+        if fallback.exists() {
+            return Ok(fallback);
+        }
     }
     Err(AppError::Io {
         path: candidate,
@@ -690,6 +697,34 @@ fn dedupe_name(used: &mut HashMap<String, usize>, name: &str) -> String {
 
 /// 链接整理：先把一个文件里所有网络图片（不论来自哪个图床）下载回来，
 /// 再与本地图片一起统一上传到目标图床；替换链接后按图片来源图床删除旧图。
+/// 等待一个可取消的异步操作：取消信号一到立即返回 None，不再等下载 / 上传跑完。
+async fn cancellable<T>(
+    state: &SharedTaskState,
+    fut: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    let cancel = async {
+        loop {
+            if state.is_cancelled().await {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    // biased：future 已完成时优先返回结果，避免「刚好完成又被取消」丢掉已上传的结果。
+    tokio::select! {
+        biased;
+        out = fut => Some(out),
+        _ = cancel => None,
+    }
+}
+
+/// 链接整理：把 Markdown 里的图片统一到目标图床的当前命名规则下，并清理旧图。
+///
+/// 规则（与用户确认的逻辑一致）：
+/// - a. 原网络路径与上传后的路径一致 → 不上传，日志提示「图片已存在，不替换」。
+/// - b. 路径不同 → 先下载旧图 → 上传到新路径 → 删除旧网络路径上的图 → 删除本地临时文件。
+/// - c. 文档里新增的本地图片 → 与「本地 → 图床」一致：按图片文件夹索引 / Markdown 同目录解析后上传。
+#[allow(clippy::too_many_arguments)]
 pub async fn refresh_links(
     state: SharedTaskState,
     config: &ManagerSnapshot,
@@ -698,9 +733,31 @@ pub async fn refresh_links(
     image_dir: &Path,
     lang: crate::i18n::Lang,
     others: &[(PicedProfile, std::collections::HashMap<String, String>)],
+    image_map: &std::collections::HashMap<String, String>,
 ) -> Result<(), AppError> {
     use crate::i18n::t;
     use crate::util::path_name::basename_of;
+
+    state
+        .push_event(TaskEvent::Log(
+            t(
+                lang,
+                &format!(
+                    "任务开始：目标图床 {}（{}），共 {} 个 Markdown 文件",
+                    profile.name,
+                    profile.piced_type.label(lang),
+                    state.files.lock().await.len()
+                ),
+                &format!(
+                    "Task started: target {} ({}), {} Markdown file(s)",
+                    profile.name,
+                    profile.piced_type.label(lang),
+                    state.files.lock().await.len()
+                ),
+            )
+            .to_string(),
+        ))
+        .await;
 
     let target_uploader: SharedUploader = Arc::from(create_uploader(profile, secrets)?);
     let client = http_client(config.request_timeout_seconds)?;
@@ -722,223 +779,411 @@ pub async fn refresh_links(
     let total = files.len();
     let mut uploaded_total = 0usize;
     let mut deleted_total = 0usize;
+    let mut skipped_total = 0usize;
     let mut failed_total = 0usize;
+    let mut cancelled = false;
 
     for (index, file) in files.into_iter().enumerate() {
         if state.is_cancelled().await {
+            cancelled = true;
             break;
         }
+        let local_count = file.local_image_count();
+        let remote_count = file.remote_image_count();
         state
             .push_event(TaskEvent::Log(
                 t(
                     lang,
-                    &format!("整理文件：{}", file.file_name),
-                    &format!("Refreshing {}", file.file_name),
+                    &format!(
+                        "[{}/{}] 整理文件：{}（本地图片 {} 张，网络图片 {} 张）",
+                        index + 1,
+                        total,
+                        file.file_name,
+                        local_count,
+                        remote_count
+                    ),
+                    &format!(
+                        "[{}/{}] Refreshing {} ({} local, {} remote)",
+                        index + 1,
+                        total,
+                        file.file_name,
+                        local_count,
+                        remote_count
+                    ),
                 )
                 .to_string(),
             ))
             .await;
 
-        let mut prepared: Vec<PreparedItem> = Vec::new();
-        let mut per_file_failed = 0usize;
-
-        // 第一步：收集图片字节。本地直接读取；网络图片先下载回来（不区分来源图床）。
+        // 同一 URL 在文档里可能出现多次，但只需处理一次；用有序列表保持日志顺序稳定。
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut images: Vec<(String, bool)> = Vec::new();
         for image in &file.images {
-            if state.is_cancelled().await {
-                break;
-            }
             let url = image.url.trim().to_string();
+            if !seen.insert(url.clone()) {
+                continue;
+            }
             let is_local = crate::util::path_name::is_local_image_reference(&url);
-            let is_remote = url.to_lowercase().starts_with("http://")
-                || url.to_lowercase().starts_with("https://");
+            let is_remote = is_remote_url(&url);
             if !is_local && !is_remote {
                 continue;
             }
+            images.push((url, is_local));
+        }
 
-            if is_local {
-                let normalized = normalize_local_reference(&url);
-                let path = if Path::new(&normalized).is_absolute() {
-                    PathBuf::from(&normalized)
-                } else {
-                    join_relative(image_dir, &normalized)
+        let mut replacements: HashMap<String, String> = HashMap::new();
+        let mut per_file_uploaded = 0usize;
+        let mut per_file_deleted = 0usize;
+        let mut per_file_skipped = 0usize;
+        let mut per_file_failed = 0usize;
+
+        for (ordinal, (url, is_local)) in images.iter().enumerate() {
+            if state.is_cancelled().await {
+                cancelled = true;
+                break;
+            }
+            let tag = format!("[{}/{}]", ordinal + 1, images.len());
+
+            // ---------- 第一步：拿到图片字节 ----------
+            // 网络图片：算出目标路径，与原路径一致就跳过，不下载也不上传。
+            let (data, filename, source_host) = if !is_local {
+                let Some(remote_name) = preview_remote_name(
+                    &profile.filename_format,
+                    &file.file_name,
+                    &extract_filename(url, "image/png"),
+                ) else {
+                    per_file_failed += 1;
+                    state
+                        .push_event(TaskEvent::Log(
+                            t(
+                                lang,
+                                &format!("{tag} 无法从链接解析文件名，已跳过：{url}"),
+                                &format!("{tag} Cannot parse file name from link, skipped: {url}"),
+                            )
+                            .to_string(),
+                        ))
+                        .await;
+                    continue;
                 };
-                match std::fs::read(&path) {
-                    Ok(bytes) => prepared.push(PreparedItem {
-                        old_url: url,
-                        source_host: None,
-                        data: bytes,
-                        filename: basename_of(&normalized),
-                    }),
-                    Err(_) => {
+                let expected_url = target_uploader
+                    .preview_url(&remote_name)
+                    .unwrap_or_else(|| remote_name.clone());
+                if same_remote_url(&expected_url, url) {
+                    per_file_skipped += 1;
+                    state
+                        .push_event(TaskEvent::Log(
+                            t(
+                                lang,
+                                &format!("{tag} 图片已存在，不替换：{url}"),
+                                &format!("{tag} Image already at target path, not replaced: {url}"),
+                            )
+                            .to_string(),
+                        ))
+                        .await;
+                    continue;
+                }
+                state
+                    .push_event(TaskEvent::Log(
+                        t(
+                            lang,
+                            &format!("{tag} 路径不一致，先下载旧图：{url}"),
+                            &format!("{tag} Path differs, downloading old image: {url}"),
+                        )
+                        .to_string(),
+                    ))
+                    .await;
+                let downloaded = match cancellable(&state, download_image(&client, url)).await {
+                    // None：取消信号打断了下载，不算失败。
+                    None => {
+                        cancelled = true;
+                        state
+                            .push_event(TaskEvent::Log(
+                                t(
+                                    lang,
+                                    &format!("{tag} 下载已取消：{url}"),
+                                    &format!("{tag} Download cancelled: {url}"),
+                                )
+                                .to_string(),
+                            ))
+                            .await;
+                        break;
+                    }
+                    Some(Err(e)) => {
                         per_file_failed += 1;
                         state
                             .push_event(TaskEvent::Log(
                                 t(
                                     lang,
-                                    &format!("本地图片读取失败：{url}"),
-                                    &format!("Failed to read local image: {url}"),
+                                    &format!("{tag} 旧图下载失败：{url}，{e}"),
+                                    &format!("{tag} Failed to download old image: {url}, {e}"),
                                 )
                                 .to_string(),
                             ))
                             .await;
+                        continue;
                     }
-                }
+                    Some(Ok(ok)) => ok,
+                };
+                let (bytes, filename, _) = downloaded;
+                state
+                    .push_event(TaskEvent::Log(
+                        t(
+                            lang,
+                            &format!("{tag} 旧图下载完成：{filename}（{} 字节）", bytes.len()),
+                            &format!(
+                                "{tag} Old image downloaded: {filename} ({} bytes)",
+                                bytes.len()
+                            ),
+                        )
+                        .to_string(),
+                    ))
+                    .await;
+                (bytes, filename, Some(image_host(&file, url)))
             } else {
-                match download_image(&client, &url).await {
-                    Ok((bytes, filename, _content_type)) => prepared.push(PreparedItem {
-                        old_url: url.clone(),
-                        source_host: Some(image.piced.clone()),
-                        data: bytes,
-                        filename,
-                    }),
+                // 本地图片：与「本地 → 图床」一致，先查图片文件夹索引，再按 Markdown 同目录找。
+                match resolve_local(url, &file.path, Some(image_map), Some(image_dir)) {
+                    Ok(path) => {
+                        let Ok(bytes) = std::fs::read(&path) else {
+                            per_file_failed += 1;
+                            state
+                                .push_event(TaskEvent::Log(
+                                    t(
+                                        lang,
+                                        &format!("{tag} 本地图片读取失败：{}", path.display()),
+                                        &format!(
+                                            "{tag} Failed to read local image: {}",
+                                            path.display()
+                                        ),
+                                    )
+                                    .to_string(),
+                                ))
+                                .await;
+                            continue;
+                        };
+                        state
+                            .push_event(TaskEvent::Log(
+                                t(
+                                    lang,
+                                    &format!("{tag} 已读取本地图片：{}", path.display()),
+                                    &format!("{tag} Read local image: {}", path.display()),
+                                )
+                                .to_string(),
+                            ))
+                            .await;
+                        (bytes, basename_of(&path.to_string_lossy()), None)
+                    }
                     Err(e) => {
                         per_file_failed += 1;
                         state
                             .push_event(TaskEvent::Log(
                                 t(
                                     lang,
-                                    &format!("旧图下载失败：{url}，{e}"),
-                                    &format!("Failed to download old image: {url}, {e}"),
+                                    &format!("{tag} 找不到本地图片：{url}（{}）", e.message()),
+                                    &format!(
+                                        "{tag} Local image not found: {url} ({})",
+                                        e.message()
+                                    ),
                                 )
                                 .to_string(),
                             ))
                             .await;
+                        continue;
                     }
                 }
-            }
-        }
+            };
 
-        // 第二步：统一上传到目标图床。
-        let mut replacements: HashMap<String, String> = HashMap::new();
-        let mut old_remotes: Vec<(String, String)> = Vec::new();
-        let mut per_file_uploaded = 0usize;
-        for item in prepared {
-            let remote_name = format_filename(
-                &profile.filename_format,
-                &file.file_name,
-                &item.filename,
-                &item.data,
-            );
-            match target_uploader.upload(&item.data, &remote_name).await {
-                Ok(uploaded) => {
-                    per_file_uploaded += 1;
-                    replacements.insert(item.old_url.clone(), uploaded.url.clone());
-                    if let Some(host) = item.source_host {
-                        old_remotes.push((item.old_url.clone(), host));
-                    }
-                    state
-                        .push_event(TaskEvent::Log(
-                            t(
-                                lang,
-                                &format!("上传成功：{} → {}", item.old_url, uploaded.url),
-                                &format!("Uploaded: {} → {}", item.old_url, uploaded.url),
-                            )
-                            .to_string(),
-                        ))
-                        .await;
-                }
+            // ---------- 第二步：上传到目标图床 ----------
+            let remote_name =
+                format_filename(&profile.filename_format, &file.file_name, &filename, &data);
+            state
+                .push_event(TaskEvent::Log(
+                    t(
+                        lang,
+                        &format!("{tag} 上传到目标图床：{remote_name}"),
+                        &format!("{tag} Uploading to target host: {remote_name}"),
+                    )
+                    .to_string(),
+                ))
+                .await;
+            let upload = target_uploader.upload(&data, &remote_name);
+            let Some(result) = cancellable(&state, upload).await else {
+                cancelled = true;
+                state
+                    .push_event(TaskEvent::Log(
+                        t(
+                            lang,
+                            &format!("{tag} 上传已取消：{url}"),
+                            &format!("{tag} Upload cancelled: {url}"),
+                        )
+                        .to_string(),
+                    ))
+                    .await;
+                break;
+            };
+            let uploaded = match result {
+                Ok(uploaded) => uploaded,
                 Err(e) => {
                     per_file_failed += 1;
                     state
                         .push_event(TaskEvent::Log(
                             t(
                                 lang,
-                                &format!("上传失败：{}，{e}", item.old_url),
-                                &format!("Upload failed: {}, {e}", item.old_url),
+                                &format!("{tag} 上传失败：{url}，{e}"),
+                                &format!("{tag} Upload failed: {url}, {e}"),
                             )
                             .to_string(),
                         ))
                         .await;
+                    continue;
                 }
-            }
-        }
-
-        // 第三步：替换 Markdown 中的链接。
-        let (new_content, changed) =
-            parser::replace_markdown_images(&file.content, |url| replacements.get(url).cloned());
-
-        // 第四步：删除旧图。按图片来源图床匹配对应配置；新图覆盖同一路径时不删除。
-        let mut per_file_deleted = 0usize;
-        let mut delete_failed = 0usize;
-        for (old, host) in old_remotes {
-            let Some(new_url) = replacements.get(&old) else {
-                continue;
             };
-            if *new_url == old {
-                continue;
-            }
-            match uploader_cache.get(&host) {
-                Some(Ok(uploader)) => match uploader.delete(&old).await {
-                    Ok(_) => {
-                        per_file_deleted += 1;
-                        deleted_total += 1;
-                        state
-                            .push_event(TaskEvent::Log(
-                                t(
-                                    lang,
-                                    &format!("已删除旧图：{old}"),
-                                    &format!("Deleted old image: {old}"),
-                                )
-                                .to_string(),
-                            ))
-                            .await;
-                    }
-                    Err(e) => {
-                        delete_failed += 1;
-                        state
-                            .push_event(TaskEvent::Log(
-                                t(
-                                    lang,
-                                    &format!("旧图删除失败：{old}，{e}"),
-                                    &format!("Failed to delete old image: {old}, {e}"),
-                                )
-                                .to_string(),
-                            ))
-                            .await;
-                    }
-                },
-                Some(Err(e)) => {
-                    delete_failed += 1;
+            per_file_uploaded += 1;
+            replacements.insert(url.clone(), uploaded.url.clone());
+            state
+                .push_event(TaskEvent::Log(
+                    t(
+                        lang,
+                        &format!("{tag} 上传成功：{url} → {}", uploaded.url),
+                        &format!("{tag} Uploaded: {url} → {}", uploaded.url),
+                    )
+                    .to_string(),
+                ))
+                .await;
+
+            // ---------- 第三步：路径不同的网络图片，删除旧图 ----------
+            if let Some(host) = source_host {
+                if same_remote_url(&uploaded.url, url) {
                     state
                         .push_event(TaskEvent::Log(
                             t(
                                 lang,
-                                &format!(
-                                    "来源图床（{}）不可用，旧图需手动清理：{old}，{e}",
-                                    host_label(&host)
-                                ),
-                                &format!(
-                                    "Source host ({}) unavailable, clean up manually: {old}, {e}",
-                                    host_label(&host)
-                                ),
+                                &format!("{tag} 新旧路径相同，保留原图：{url}"),
+                                &format!("{tag} Same path, keeping original: {url}"),
                             )
                             .to_string(),
                         ))
                         .await;
-                }
-                None => {
-                    delete_failed += 1;
-                    state
-                        .push_event(TaskEvent::Log(
-                            t(
-                                lang,
-                                &format!(
-                                    "未配置来源图床（{}），旧图需手动清理：{old}",
-                                    host_label(&host)
-                                ),
-                                &format!(
-                                    "No profile for source host ({}), clean up manually: {old}",
-                                    host_label(&host)
-                                ),
-                            )
-                            .to_string(),
-                        ))
-                        .await;
+                } else {
+                    let host_text = host_label(&host).to_string();
+                    match uploader_cache.get(&host) {
+                        Some(Ok(uploader)) => {
+                            let del = uploader.delete(url);
+                            match cancellable(&state, del).await {
+                                Some(Ok(())) => {
+                                    per_file_deleted += 1;
+                                    deleted_total += 1;
+                                    state
+                                        .push_event(TaskEvent::Log(
+                                            t(
+                                                lang,
+                                                &format!("{tag} 已删除旧网络图片（{host_text}）：{url}"),
+                                                &format!("{tag} Deleted old remote image ({host_text}): {url}"),
+                                            )
+                                            .to_string(),
+                                        ))
+                                        .await;
+                                }
+                                Some(Err(e)) => {
+                                    per_file_failed += 1;
+                                    state
+                                        .push_event(TaskEvent::Log(
+                                            t(
+                                                lang,
+                                                &format!("{tag} 旧图删除失败，需手动清理：{url}，{e}"),
+                                                &format!("{tag} Failed to delete old image, clean up manually: {url}, {e}"),
+                                            )
+                                            .to_string(),
+                                        ))
+                                        .await;
+                                }
+                                None => {
+                                    cancelled = true;
+                                    state
+                                        .push_event(TaskEvent::Log(
+                                            t(
+                                                lang,
+                                                &format!("{tag} 旧图删除已取消：{url}"),
+                                                &format!("{tag} Delete cancelled: {url}"),
+                                            )
+                                            .to_string(),
+                                        ))
+                                        .await;
+                                    break;
+                                }
+                            }
+                        }
+                        Some(Err(e)) => {
+                            per_file_failed += 1;
+                            state
+                                .push_event(TaskEvent::Log(
+                                    t(
+                                        lang,
+                                        &format!(
+                                            "{tag} 来源图床（{host_text}）不可用，旧图需手动清理：{url}，{e}"
+                                        ),
+                                        &format!(
+                                            "{tag} Source host ({host_text}) unavailable, clean up manually: {url}, {e}"
+                                        ),
+                                    )
+                                    .to_string(),
+                                ))
+                                .await;
+                        }
+                        None => {
+                            per_file_failed += 1;
+                            state
+                                .push_event(TaskEvent::Log(
+                                    t(
+                                        lang,
+                                        &format!(
+                                            "{tag} 未配置来源图床（{host_text}），旧图需手动清理：{url}"
+                                        ),
+                                        &format!(
+                                            "{tag} No profile for source host ({host_text}), clean up manually: {url}"
+                                        ),
+                                    )
+                                    .to_string(),
+                                ))
+                                .await;
+                        }
+                    }
                 }
             }
+
+            // ---------- 第四步：删除本地临时文件 ----------
+            // 网络旧图下载后只留在内存里，没有落盘；本地新增图片在源目录，按「本地 → 图床」规则不删。
+            state
+                .push_event(TaskEvent::Log(
+                    t(
+                        lang,
+                        &format!("{tag} 本地无临时文件，无需清理"),
+                        &format!("{tag} No local temp file to clean"),
+                    )
+                    .to_string(),
+                ))
+                .await;
         }
+
+        if cancelled {
+            break;
+        }
+
+        // ---------- 第五步：替换 Markdown 中的链接 ----------
+        let (new_content, changed) =
+            parser::replace_markdown_images(&file.content, |u| replacements.get(u).cloned());
+        state
+            .push_event(TaskEvent::Log(
+                t(
+                    lang,
+                    &format!("已替换 Markdown 中的图片链接：{changed} 处"),
+                    &format!("Replaced {changed} image link(s) in Markdown"),
+                )
+                .to_string(),
+            ))
+            .await;
 
         uploaded_total += per_file_uploaded;
+        skipped_total += per_file_skipped;
         failed_total += per_file_failed;
 
         let status = if per_file_uploaded == 0 && per_file_failed == 0 {
@@ -948,25 +1193,18 @@ pub async fn refresh_links(
         } else {
             FileStatus::Failed
         };
-        let mut note = t(
+        let note = t(
             lang,
             &format!(
-                "上传 {} 张，替换 {} 处，删除旧图 {} 张",
-                per_file_uploaded, changed, per_file_deleted
+                "上传 {} 张，替换 {} 处，删除旧图 {} 张，跳过 {} 张",
+                per_file_uploaded, changed, per_file_deleted, per_file_skipped
             ),
             &format!(
-                "{} uploaded, {} links replaced, {} old files deleted",
-                per_file_uploaded, changed, per_file_deleted
+                "{} uploaded, {} replaced, {} old deleted, {} skipped",
+                per_file_uploaded, changed, per_file_deleted, per_file_skipped
             ),
         )
         .to_string();
-        if delete_failed > 0 {
-            note.push_str(t(
-                lang,
-                &format!("（{} 张旧图删除失败，需手动清理）", delete_failed),
-                &format!(" ({} old files could not be deleted)", delete_failed),
-            ));
-        }
 
         update_file(&state, index, new_content, status, note).await;
         state
@@ -977,15 +1215,30 @@ pub async fn refresh_links(
             .await;
     }
 
+    if cancelled {
+        state
+            .push_event(TaskEvent::Log(
+                t(
+                    lang,
+                    "任务已取消：当前图片处理中断，未处理的文件保持原样。",
+                    "Task cancelled: the current image was interrupted; remaining files are untouched.",
+                )
+                .to_string(),
+            ))
+            .await;
+    }
+
     state
         .push_event(TaskEvent::Log(
             t(
                 lang,
                 &format!(
-                    "整理完成：上传 {uploaded_total} 张，删除旧图 {deleted_total} 张，失败 {failed_total} 张"
+                    "整理{}：上传 {uploaded_total} 张，跳过 {skipped_total} 张，删除旧图 {deleted_total} 张，失败 {failed_total} 张",
+                    if cancelled { "已中断" } else { "完成" }
                 ),
                 &format!(
-                    "Done: {uploaded_total} uploaded, {deleted_total} deleted, {failed_total} failed"
+                    "Refresh {}: {uploaded_total} uploaded, {skipped_total} skipped, {deleted_total} deleted, {failed_total} failed",
+                    if cancelled { "interrupted" } else { "finished" }
                 ),
             )
             .to_string(),
@@ -995,12 +1248,42 @@ pub async fn refresh_links(
     Ok(())
 }
 
-struct PreparedItem {
-    old_url: String,
-    /// 来源图床键；本地图片为 None。
-    source_host: Option<String>,
-    data: Vec<u8>,
-    filename: String,
+/// 比较两个网络图片链接是否指向同一个远端文件（忽略协议与大小写差异）。
+fn same_remote_url(a: &str, b: &str) -> bool {
+    let norm = |v: &str| -> String {
+        v.trim()
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .replace("://", "")
+            .to_lowercase()
+    };
+    norm(a) == norm(b)
+}
+
+/// 根据文件内图片来源统计，找出某条链接所在的图床键。
+fn image_host(file: &crate::markdown::MarkdownFile, url: &str) -> String {
+    file.images
+        .iter()
+        .find(|image| image.url.trim() == url.trim())
+        .map(|image| image.piced.clone())
+        .unwrap_or_else(|| "other".to_string())
+}
+
+/// 只算上传后的远端文件名（不上传），用于「路径相同则跳过」判断。
+/// 模板里带 {hash}/{random}/{timestamp} 时每次结果都不同，无法预判，返回 None。
+fn preview_remote_name(template: &str, md_stem: &str, filename: &str) -> Option<String> {
+    let template = if template.trim().is_empty() {
+        "{y}/{m}/{d}/{md_stem}/{origin}{ext}"
+    } else {
+        template.trim()
+    };
+    if template.contains("{hash}")
+        || template.contains("{random}")
+        || template.contains("{timestamp}")
+    {
+        return None;
+    }
+    Some(format_filename(template, md_stem, filename, b""))
 }
 
 fn host_label(host: &str) -> &'static str {
@@ -1178,6 +1461,7 @@ mod refresh_tests {
             &dir,
             Lang::Zh,
             &others,
+            &HashMap::new(),
         )
         .await;
         assert!(result.is_ok());
@@ -1590,6 +1874,75 @@ mod pipeline_tests {
             .unwrap();
         assert!(updated.0.contains("http://cdn.example.com/img/ok.png"));
         assert!(updated.0.contains("missing.png"), "失败的引用保留原样");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod refresh_rule_tests {
+    use super::*;
+
+    #[test]
+    fn same_path_compares_ignoring_scheme_and_case() {
+        let old = "https://gitee.com/lumiair/picture/raw/master/images/2026/12/14/基于minimind项目的模型训练/image-20261209131702274.png";
+        let new = "http://gitee.com/lumiair/picture/raw/master/images/2026/12/14/基于minimind项目的模型训练/image-20261209131702274.png";
+        assert!(same_remote_url(old, new));
+        let moved = "https://gitee.com/lumiair/picture/raw/master/images/2026/12/14/基于minimind项目的模型训练.md/image-20261209131702274.png";
+        assert!(!same_remote_url(old, moved));
+    }
+
+    #[test]
+    fn preview_name_follows_template_and_rejects_random_parts() {
+        // 默认模板不含随机段，可以预估路径（日期按当天算，这里只看目录与文件名）。
+        let name = preview_remote_name("{md_stem}/{origin}{ext}", "post", "Photo.png").unwrap();
+        assert_eq!(name, "post/Photo.png");
+        // 带 hash / random 的模板每次上传结果不同，无法预估 → 不做跳过判断。
+        assert!(preview_remote_name("{y}/{m}/{d}/{hash}{ext}", "post", "Photo.png").is_none());
+        assert!(preview_remote_name("", "post", "Photo.png").is_some());
+    }
+
+    #[test]
+    fn git_uploaders_preview_url_includes_storage_path() {
+        use crate::piced::uploader::Uploader;
+        let mut cfg = HashMap::new();
+        cfg.insert("repository".to_string(), "lumiair/picture".to_string());
+        cfg.insert("branch".to_string(), "master".to_string());
+        cfg.insert("storage_path".to_string(), "images/".to_string());
+        cfg.insert("access_token".to_string(), String::new());
+        let gitee = crate::piced::gitee::GiteeUploader::new(cfg.clone()).unwrap();
+        assert_eq!(
+            gitee.preview_url("2026/12/14/post/a.png").unwrap(),
+            "https://gitee.com/lumiair/picture/raw/master/images/2026/12/14/post/a.png"
+        );
+        let mut gh = cfg.clone();
+        gh.remove("access_token");
+        gh.insert("token".to_string(), String::new());
+        let github = crate::piced::github::GithubUploader::new(gh).unwrap();
+        assert_eq!(
+            github.preview_url("2026/12/14/post/a.png").unwrap(),
+            "https://raw.githubusercontent.com/lumiair/picture/master/images/2026/12/14/post/a.png"
+        );
+    }
+
+    #[test]
+    fn generic_uploader_has_no_preview_so_skip_is_skipped() {
+        use crate::piced::uploader::Uploader;
+        let mut cfg = HashMap::new();
+        cfg.insert(
+            "api_url".to_string(),
+            "http://127.0.0.1:1/upload".to_string(),
+        );
+        let generic = crate::piced::generic::GenericUploader::new(cfg).unwrap();
+        assert!(generic.preview_url("a.png").is_none());
+    }
+
+    #[test]
+    fn resolve_local_falls_back_to_extra_base() {
+        let dir = std::env::temp_dir().join(format!("piced-refresh-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub").join("pic.png"), b"png").unwrap();
+        let found = resolve_local("sub/pic.png", "/nowhere/x.md", None, Some(&dir)).unwrap();
+        assert!(found.ends_with("sub/pic.png"));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

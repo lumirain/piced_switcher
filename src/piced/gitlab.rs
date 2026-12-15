@@ -135,6 +135,15 @@ impl Uploader for GitlabUploader {
         true
     }
 
+    fn preview_url(&self, remote_filename: &str) -> Option<String> {
+        Some(format!(
+            "{}/-/raw/{}/{}",
+            self.base_url,
+            self.branch,
+            self.file_path(remote_filename.trim_start_matches('/'))
+        ))
+    }
+
     async fn delete(&self, image_url: &str) -> Result<(), AppError> {
         let file_path = remote_path_from_url(image_url, &self.branch)
             .ok_or_else(|| AppError::Upload(format!("无法从链接解析仓库路径：{image_url}")))?;
