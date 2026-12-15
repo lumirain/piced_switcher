@@ -73,7 +73,20 @@ pub fn create_uploader(
     profile: &PicedProfile,
     secrets: &std::collections::HashMap<String, String>,
 ) -> Result<Box<dyn Uploader>, AppError> {
-    let config = profile.effective_config(secrets);
+    create_uploader_with_timeout(profile, secrets, None)
+}
+
+/// 与 [`create_uploader`] 相同，但把全局「请求超时」透给上传器，
+/// 避免上传请求不受超时约束而一直挂着。
+pub fn create_uploader_with_timeout(
+    profile: &PicedProfile,
+    secrets: &std::collections::HashMap<String, String>,
+    timeout_seconds: Option<u64>,
+) -> Result<Box<dyn Uploader>, AppError> {
+    let mut config = profile.effective_config(secrets);
+    if let Some(seconds) = timeout_seconds {
+        config.insert("timeout_seconds".to_string(), seconds.max(1).to_string());
+    }
     match profile.piced_type {
         PicedType::Github => Ok(Box::new(super::github::GithubUploader::new(config)?)),
         PicedType::Gitee => Ok(Box::new(super::gitee::GiteeUploader::new(config)?)),

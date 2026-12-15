@@ -284,6 +284,11 @@ impl PicedApp {
 
 impl eframe::App for PicedApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // 后台任务在跑时主动请求重绘：否则用户不动鼠标，进度与日志就不会刷新，
+        // 看起来像「卡住了 / 传得特别慢」。
+        if self.ops.running || self.refresh.running {
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        }
         if self.fit_window_pending {
             self.fit_window_to_monitor(ctx);
         }

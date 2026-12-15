@@ -1,7 +1,7 @@
 use crate::config::PicedProfile;
 use crate::error::AppError;
 use crate::markdown::{parser, FileStatus, MarkdownFile};
-use crate::piced::{create_uploader, Uploader};
+use crate::piced::{create_uploader_with_timeout, Uploader};
 use crate::tasks::model::{SharedTaskState, TaskEvent};
 use crate::util::path_name::{
     basename_of, extract_filename, format_filename, normalize_local_reference,
@@ -68,7 +68,12 @@ async fn upload_pipeline(
     source: RefsSource,
     image_map: Option<&std::collections::HashMap<String, String>>,
 ) -> Result<(), AppError> {
-    let uploader: SharedUploader = Arc::from(create_uploader(profile, secrets)?);
+    let timeout = config.request_timeout_seconds;
+    let uploader: SharedUploader = Arc::from(create_uploader_with_timeout(
+        profile,
+        secrets,
+        Some(timeout),
+    )?);
     let client = http_client(config.request_timeout_seconds)?;
     let files = state.files.lock().await.clone();
     let concurrency = concurrency(profile, config);
@@ -115,7 +120,19 @@ async fn upload_pipeline(
             tasks.len()
         )))
         .await;
+    let upload_started = std::time::Instant::now();
+    let uploaded_count = tasks.len();
     let cache = upload_all(&state, uploader, concurrency, tasks, &mut failed).await;
+    if uploaded_count > 0 {
+        let elapsed = upload_started.elapsed().as_secs_f32();
+        state
+            .push_event(TaskEvent::Log(format!(
+                "上传阶段完成：{} 张，用时 {elapsed:.1}s，平均 {:.2}s/张",
+                cache.len(),
+                elapsed / uploaded_count as f32
+            )))
+            .await;
+    }
 
     if state.is_cancelled().await {
         state.push_event(TaskEvent::Finished).await;
@@ -278,13 +295,15 @@ async fn upload_all(
         let done = done.clone();
         handles.push(tokio::spawn(async move {
             let _permit = permit;
+            let started = std::time::Instant::now();
             let result = uploader.upload(&task.data, &task.remote_filename).await;
+            let elapsed = started.elapsed().as_secs_f32();
             let current = done.fetch_add(1, Ordering::SeqCst) + 1;
             match result {
                 Ok(uploaded) => {
                     state_clone
                         .push_event(TaskEvent::Log(format!(
-                            "  [{current}/{total}] 上传成功: {} → {}",
+                            "  [{current}/{total}] 上传成功（{elapsed:.2}s）: {} → {}",
                             task.url, uploaded.url
                         )))
                         .await;
@@ -293,7 +312,7 @@ async fn upload_all(
                 Err(e) => {
                     state_clone
                         .push_event(TaskEvent::Log(format!(
-                            "  ⚠ 图片上传失败，保留原 URL: {} ({})",
+                            "  ⚠ 图片上传失败（{elapsed:.2}s），保留原 URL: {} ({})",
                             task.url,
                             e.message()
                         )))
@@ -759,7 +778,12 @@ pub async fn refresh_links(
         ))
         .await;
 
-    let target_uploader: SharedUploader = Arc::from(create_uploader(profile, secrets)?);
+    let timeout = config.request_timeout_seconds;
+    let target_uploader: SharedUploader = Arc::from(create_uploader_with_timeout(
+        profile,
+        secrets,
+        Some(timeout),
+    )?);
     let client = http_client(config.request_timeout_seconds)?;
 
     // 按来源图床准备上传器缓存：目标图床优先，其他图床从已配置的资料里匹配。
@@ -770,9 +794,9 @@ pub async fn refresh_links(
     );
     for (other_profile, other_secrets) in others {
         let key = other_profile.piced_type.host_key().to_string();
-        uploader_cache
-            .entry(key)
-            .or_insert_with(|| create_uploader(other_profile, other_secrets).map(Arc::from));
+        uploader_cache.entry(key).or_insert_with(|| {
+            create_uploader_with_timeout(other_profile, other_secrets, Some(timeout)).map(Arc::from)
+        });
     }
 
     let files = state.files.lock().await.clone();

@@ -5,4 +5,4 @@ pub mod github;
 pub mod gitlab;
 pub mod uploader;
 
-pub use uploader::{create_uploader, Uploader};
+pub use uploader::{create_uploader, create_uploader_with_timeout, Uploader};
