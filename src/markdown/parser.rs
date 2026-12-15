@@ -28,9 +28,9 @@ pub fn extract_markdown_images(content: &str) -> Vec<ImageRef> {
 }
 
 /// 按 URL 映射表替换 Markdown 图片地址；返回新内容与替换数量。
-pub fn replace_markdown_images<F>(content: &str, replacer: F) -> (String, usize)
+pub fn replace_markdown_images<F>(content: &str, mut replacer: F) -> (String, usize)
 where
-    F: Fn(&str) -> Option<String>,
+    F: FnMut(&str) -> Option<String>,
 {
     let mut changed = 0usize;
     let result = IMAGE_PATTERN.replace_all(content, |caps: &regex::Captures| {

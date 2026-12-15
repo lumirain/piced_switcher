@@ -20,7 +20,7 @@ use std::time::Duration;
 const OK_GREEN: Color32 = Color32::from_rgb(52, 199, 89);
 const ERR_RED: Color32 = Color32::from_rgb(255, 96, 92);
 const WARN_AMBER: Color32 = Color32::from_rgb(255, 176, 32);
-const TEMPLATE_PLACEHOLDER: &str = "{y}/{m}/{d}/{md_stem}/{origin}";
+const TEMPLATE_PLACEHOLDER: &str = "{y}/{m}/{d}/{md_stem}/{origin}{ext}";
 
 /// 表单草稿：把普通字段与密钥分开保存，避免 Token 混进明文配置。
 #[derive(Clone, Debug, PartialEq)]

@@ -103,7 +103,7 @@ pub struct PicedProfile {
 }
 
 fn default_filename_format() -> String {
-    "{y}/{m}/{d}/{md_stem}/{origin}".to_string()
+    "{y}/{m}/{d}/{md_stem}/{origin}{ext}".to_string()
 }
 
 impl Default for PicedProfile {
@@ -120,7 +120,17 @@ impl Default for PicedProfile {
     }
 }
 
+/// v0.3.2 及更早版本保存下来的模板缺少 `{ext}`，会导致图片没有扩展名。
+const LEGACY_FILENAME_FORMATS: [&str; 2] = ["{y}/{m}/{d}/{md_stem}/{origin}", "{md_stem}/{origin}"];
+
 impl PicedProfile {
+    /// 老配置里的模板没有 `{ext}`，读入时自动升级为新默认模板。
+    pub fn normalize_filename_format(&mut self) {
+        if LEGACY_FILENAME_FORMATS.contains(&self.filename_format.trim()) {
+            self.filename_format = default_filename_format();
+        }
+    }
+
     pub fn secret_keys(&self) -> Vec<&str> {
         match self.piced_type {
             PicedType::Github | PicedType::Gitee | PicedType::Gitlab | PicedType::Easyimage => {

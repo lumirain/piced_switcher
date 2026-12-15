@@ -1,5 +1,6 @@
 use crate::config::ConfigManager;
 use crate::i18n::{t, Lang};
+use crate::markdown::MarkdownFile;
 use crate::ui::config_panel::ConfigPanel;
 use crate::ui::glass::{self, IconKind};
 use crate::ui::ops_tab::{OpsMode, OpsTab};
@@ -37,9 +38,13 @@ impl PicedApp {
     pub fn new(manager: ConfigManager) -> Self {
         let dark_mode = manager.config.ui_dark;
         let lang = Lang::from_code(&manager.config.ui_language);
+        let mut ops = OpsTab::default();
+        // 调试构建下可用环境变量预置输入，方便无文件对话框的环境里做界面自测。
+        #[cfg(debug_assertions)]
+        seed_dev_inputs(&mut ops);
         Self {
             manager,
-            ops: OpsTab::default(),
+            ops,
             refresh: RefreshTab::default(),
             config: ConfigPanel::default(),
             tab: Tab::default(),
@@ -277,5 +282,46 @@ impl eframe::App for PicedApp {
                 Tab::Refresh => self.refresh.render(ui, &mut self.manager, self.lang),
                 Tab::Config => self.config.render(ui, &mut self.manager, self.lang),
             });
+    }
+}
+
+/// 仅调试构建可用：`PICED_DEV_MARKDOWN` 预置一个 Markdown 文件、`PICED_DEV_OUTPUT` 预置输出目录。
+#[cfg(debug_assertions)]
+fn seed_dev_inputs(ops: &mut OpsTab) {
+    if let Ok(path) = std::env::var("PICED_DEV_MARKDOWN") {
+        if let Ok(content) = std::fs::read_to_string(&path) {
+            ops.files.push(MarkdownFile::from_path(&path, content));
+        }
+    }
+    if let Ok(dir) = std::env::var("PICED_DEV_OUTPUT") {
+        ops.output_dir = Some(std::path::PathBuf::from(dir));
+    }
+    if let Ok(dir) = std::env::var("PICED_DEV_IMAGE_DIR") {
+        let root = std::path::PathBuf::from(dir);
+        for entry in walkdir::WalkDir::new(&root).into_iter().flatten() {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let ext = path
+                .extension()
+                .and_then(|v| v.to_str())
+                .map(|v| v.to_lowercase())
+                .unwrap_or_default();
+            if !["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"].contains(&ext.as_str())
+            {
+                continue;
+            }
+            let shown = path.to_string_lossy().to_string();
+            let normalized = crate::util::path_name::normalize_local_reference(&shown);
+            let base = path
+                .file_name()
+                .and_then(|v| v.to_str())
+                .map(|v| v.to_lowercase())
+                .unwrap_or_default();
+            ops.image_map.insert(normalized, shown.clone());
+            ops.image_map.insert(base, shown);
+        }
+        ops.image_dir = Some(root);
     }
 }

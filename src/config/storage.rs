@@ -124,6 +124,9 @@ impl ConfigManager {
             raw
         };
         self.config = serde_json::from_str::<AppConfig>(&text)?;
+        for profile in &mut self.config.profiles {
+            profile.normalize_filename_format();
+        }
         self.info.encrypted = encrypted;
         self.migrated_plaintext = !encrypted;
         Ok(())

@@ -6,21 +6,51 @@ use std::path::{Path, PathBuf};
 use url::Url;
 
 /// 清洗路径片段，避免目录穿越和非法字符。
+/// 与旧版 `SAFE_NAME` 一致：空白、控制字符与路径/URL 危险字符换成 `-`，中文等 Unicode 原样保留。
 pub fn sanitize_segment(value: &str) -> String {
-    let cleaned = value
+    let cleaned: String = value
         .chars()
-        .filter(|c| {
-            !c.is_control()
-                && *c != '/'
-                && *c != '\\'
-                && *c != '*'
-                && *c != '?'
-                && *c != '"'
-                && *c != '<'
-                && *c != '>'
-                && *c != '|'
+        .map(|c| {
+            if c.is_whitespace()
+                || c.is_control()
+                || matches!(
+                    c,
+                    '/' | '\\'
+                        | ':'
+                        | '*'
+                        | '?'
+                        | '"'
+                        | '<'
+                        | '>'
+                        | '|'
+                        | '#'
+                        | '%'
+                        | '&'
+                        | '='
+                        | '+'
+                        | '~'
+                        | '^'
+                        | ','
+                        | ';'
+                        | '!'
+                        | '@'
+                        | '$'
+                        | '('
+                        | ')'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | '\''
+                        | '`'
+                )
+            {
+                '-'
+            } else {
+                c
+            }
         })
-        .collect::<String>();
+        .collect();
     cleaned.trim_matches('-').trim_matches('.').to_string()
 }
 
@@ -100,17 +130,26 @@ pub fn basename_of(path: &str) -> String {
 /// 生成文件名，支持原 Python 版模板变量。
 pub fn format_filename(template: &str, md_stem: &str, filename: &str, data: &[u8]) -> String {
     let template = if template.trim().is_empty() {
-        "{y}/{m}/{d}/{md_stem}/{origin}"
+        "{y}/{m}/{d}/{md_stem}/{origin}{ext}"
     } else {
         template.trim()
     };
     let now: DateTime<Utc> = Utc::now();
-    let ext = extension_of(filename);
-    let origin = stem_of(filename).to_lowercase();
+    // 与旧版 os.path.splitext 对齐：{ext} 带点、{origin} 保留原始大小写。
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or("")
+        .to_string();
+    let ext = if ext.is_empty() {
+        String::new()
+    } else {
+        format!(".{ext}")
+    };
+    let origin = stem_of(filename);
     let file_hash = Sha1::digest(data);
     let hash = format!("{file_hash:x}");
     let random: String = (0..8).map(|_| rand_char()).collect();
-    let lowered_ext = ext.to_lowercase();
 
     let mut replacements = std::collections::HashMap::new();
     replacements.insert("timestamp", now.timestamp().to_string());
@@ -120,12 +159,13 @@ pub fn format_filename(template: &str, md_stem: &str, filename: &str, data: &[u8
     replacements.insert("hash", hash);
     replacements.insert("origin", origin.clone());
     replacements.insert("random", random);
-    replacements.insert("ext", lowered_ext);
+    replacements.insert("ext", ext);
     replacements.insert("name", origin);
     replacements.insert("filename", basename_of(filename));
     replacements.insert("md_stem", md_stem.to_string());
 
-    let random_re = Regex::new(r"\{random:(\d+)\}").unwrap();
+    // 旧版占位符是 {rand:N}，这里同时兼容 {random:N}。
+    let random_re = Regex::new(r"\{(?:random|rand):(\d+)\}").unwrap();
     let mut result: String = random_re
         .replace_all(template, |caps: &regex::Captures| {
             let len: usize = caps
@@ -227,8 +267,8 @@ mod tests {
 
     #[test]
     fn formats_template_and_extracts_file_parts() {
-        let result = format_filename("{md_stem}/{origin}.{ext}", "post", "Photo.JPG", b"abc");
-        assert_eq!(result, "post/photo.jpg");
+        let result = format_filename("{md_stem}/{origin}{ext}", "post", "Photo.JPG", b"abc");
+        assert_eq!(result, "post/Photo.JPG");
         assert_eq!(extension_of("Photo.JPG"), "jpg");
         assert_eq!(stem_of("Photo.JPG"), "Photo");
         assert_eq!(basename_of("/tmp/Photo.JPG"), "Photo.JPG");
