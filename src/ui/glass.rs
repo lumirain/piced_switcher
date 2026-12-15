@@ -119,6 +119,8 @@ pub fn card_sized<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -
             ui.set_min_width(ui.available_width());
             ui.set_min_height(inner_h);
             ui.set_max_height(inner_h);
+            // 卡片高度被窗口压到很小时，内容不许画到卡片外面去。
+            ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
             add(ui)
         })
         .inner
@@ -509,4 +511,20 @@ pub fn empty_hint(ui: &mut Ui, text: &str, hint: &str) {
         ui.label(egui::RichText::new(hint).size(12.0).color(p.weak));
         ui.add_space(10.0);
     });
+}
+
+/// 面板顶部的手柄条：纯视觉提示（真正的拖动由 egui 面板自带的边界拖动处理）。
+pub fn log_grip(ui: &mut Ui, p: Palette) {
+    let top = ui.max_rect().top();
+    let center = egui::pos2(ui.max_rect().center().x, top + 5.0);
+    let bar = Rect::from_center_size(center, egui::vec2(48.0, 4.0));
+    let band = Rect::from_min_max(
+        egui::pos2(ui.max_rect().left(), top),
+        egui::pos2(ui.max_rect().right(), top + 12.0),
+    );
+    let hot = ui.rect_contains_pointer(band);
+    let alpha = if hot { 210 } else { 120 };
+    ui.painter()
+        .rect_filled(bar, 2.0, Palette::alpha(p.weak, alpha));
+    ui.add_space(12.0);
 }

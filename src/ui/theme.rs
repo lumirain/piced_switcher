@@ -297,6 +297,8 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
     style.spacing.menu_margin = Margin::same(8.0);
     style.spacing.window_margin = Margin::same(12.0);
     style.spacing.scroll.bar_width = 8.0;
+    // 面板分隔条加宽抓取范围：日志卡顶部的拖动手柄有 12px 高，够得着才好拉。
+    style.interaction.resize_grab_radius_side = 10.0;
     ctx.set_style(style);
 }
 

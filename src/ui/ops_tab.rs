@@ -136,7 +136,9 @@ impl OpsTab {
                 // 卡片高度按实测的工具栏高度倒推，行数多了在卡片内部滚动；
                 // 日志块的高度也预留下来，避免它把卡片挤到滚动区外面。
                 // 状态条与日志都在外层面板里，这里只有一个卡片，直接吃掉剩余高度。
-                let card_h = (content_h - used - 12.0).max(120.0);
+                let card_h = (content_h - used - 12.0)
+                    .max(120.0)
+                    .min(ui.available_height().max(60.0));
                 let list_h = (card_h - 64.0).max(0.0);
                 glass::card_sized(ui, card_h, |ui| {
                     ui.horizontal(|ui| {
@@ -472,10 +474,13 @@ impl OpsTab {
         });
     }
 
-    /// 运行日志卡片（同样由 app 层的底部面板承载）。
+    /// 运行日志卡片（由 app 层的底部面板承载，面板可拖动改变高度）。
     pub fn log_panel(&mut self, ui: &mut Ui, lang: Lang) {
         let p = Palette::of(ui);
-        glass::card(ui, |ui| {
+        glass::log_grip(ui, p);
+        // 卡片吃满面板给的高度，拖动分隔条时才能多显示几行日志。
+        let height = ui.available_height().max(72.0);
+        glass::card_sized(ui, height, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(t(lang, "运行日志", "Runtime log"))
@@ -491,17 +496,11 @@ impl OpsTab {
                 });
             });
             ui.add_space(6.0);
-            // 窗口矮的时候日志框收一收，把高度让给文件列表。
-            let compact = ui.ctx().screen_rect().height() < 700.0;
-            let log_height = match (self.logs.is_empty(), compact) {
-                (true, _) => 46.0,
-                (false, true) => 64.0,
-                (false, false) => 108.0,
-            };
+            let body = (ui.available_height() - 20.0).max(28.0);
             glass::inset(ui, |ui| {
                 egui::ScrollArea::vertical()
-                    .max_height(log_height)
-                    .min_scrolled_height(log_height)
+                    .max_height(body)
+                    .min_scrolled_height(body)
                     .stick_to_bottom(true)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {

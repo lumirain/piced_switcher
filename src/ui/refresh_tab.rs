@@ -165,58 +165,26 @@ impl RefreshTab {
     }
 
     fn table(&mut self, ui: &mut Ui, lang: Lang) {
+        use crate::ui::files_table::{
+            cell, columns_plan, header, COL_LOCAL_REMOTE, COL_SOURCE, COL_STATUS,
+        };
         let p = Palette::of(ui);
         // 可视角落太矮时省掉列头，优先把行留给文件本身。
-        let show_header = ui.available_height() > 120.0;
-        if show_header {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(t(lang, "文件", "File"))
-                        .size(11.0)
-                        .color(p.weak),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(t(lang, "备注", "Note"))
-                            .size(11.0)
-                            .color(p.weak),
-                    );
-                    ui.add_space(20.0);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(72.0, 16.0),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.label(
-                                RichText::new(t(lang, "状态", "Status"))
-                                    .size(11.0)
-                                    .color(p.weak),
-                            );
-                        },
-                    );
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(120.0, 16.0),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.label(
-                                RichText::new(t(lang, "来源", "Source"))
-                                    .size(11.0)
-                                    .color(p.weak),
-                            );
-                        },
-                    );
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(96.0, 16.0),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.label(
-                                RichText::new(t(lang, "本地 / 网络", "Local / Remote"))
-                                    .size(11.0)
-                                    .color(p.weak),
-                            );
-                        },
-                    );
-                });
-            });
+        if ui.available_height() > 120.0 {
+            header(
+                ui,
+                t(lang, "文件", "File"),
+                &[
+                    (
+                        t(lang, "本地 / 网络", "Local / Remote"),
+                        COL_LOCAL_REMOTE,
+                        true,
+                    ),
+                    (t(lang, "来源", "Source"), COL_SOURCE, true),
+                    (t(lang, "状态", "Status"), COL_STATUS, true),
+                ],
+                t(lang, "备注", "Note"),
+            );
             ui.add_space(4.0);
         }
 
@@ -233,67 +201,51 @@ impl RefreshTab {
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        // 窄窗口下先把文件名区域收窄，保证右侧几列不互相挤压。
-                        let name_width = (ui.available_width() - 300.0).max(140.0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(name_width, 20.0),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
+                        let (name_width, note_w) =
+                            columns_plan(ui, &[COL_LOCAL_REMOTE, COL_SOURCE, COL_STATUS]);
+                        cell(ui, name_width, false, |ui| {
+                            ui.add(
+                                Label::new(RichText::new(&file.file_name).size(13.0)).truncate(),
+                            );
+                        });
+
+                        cell(ui, COL_LOCAL_REMOTE, true, |ui| {
+                            let counts = format!(
+                                "{} / {}",
+                                file.local_image_count(),
+                                file.remote_image_count()
+                            );
+                            ui.label(RichText::new(counts).size(12.0).color(p.text));
+                        });
+
+                        cell(ui, COL_SOURCE, true, |ui| {
+                            let host = file.uniform_remote_host();
+                            let text = match host {
+                                Some(host) => host_label(&host, lang).to_string(),
+                                None if file.remote_image_count() == 0 => {
+                                    t(lang, "无网络图片", "no remote").to_string()
+                                }
+                                None => t(lang, "多个图床", "mixed hosts").to_string(),
+                            };
+                            ui.label(RichText::new(text).size(11.5).color(p.weak));
+                        });
+
+                        cell(ui, COL_STATUS, true, |ui| {
+                            glass::pill(
+                                ui,
+                                file.status.label(lang),
+                                status_color(&file.status, p.dark),
+                            );
+                        });
+
+                        if note_w > 0.0 {
+                            cell(ui, note_w, false, |ui| {
                                 ui.add(
-                                    Label::new(RichText::new(&file.file_name).size(13.0))
+                                    Label::new(RichText::new(&file.note).size(11.5).color(p.weak))
                                         .truncate(),
                                 );
-                            },
-                        );
-
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(96.0, 20.0),
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                let counts = format!(
-                                    "{} / {}",
-                                    file.local_image_count(),
-                                    file.remote_image_count()
-                                );
-                                ui.label(RichText::new(counts).size(12.0).color(p.text));
-                                ui.add_space(10.0);
-                            },
-                        );
-
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(120.0, 20.0),
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                let host = file.uniform_remote_host();
-                                let text = match host {
-                                    Some(host) => host_label(&host, lang).to_string(),
-                                    None if file.remote_image_count() == 0 => {
-                                        t(lang, "无网络图片", "no remote").to_string()
-                                    }
-                                    None => t(lang, "多个图床", "mixed hosts").to_string(),
-                                };
-                                ui.label(RichText::new(text).size(11.5).color(p.weak));
-                                ui.add_space(10.0);
-                            },
-                        );
-
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(72.0, 20.0),
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                glass::pill(
-                                    ui,
-                                    file.status.label(lang),
-                                    status_color(&file.status, p.dark),
-                                );
-                                ui.add_space(6.0);
-                            },
-                        );
-
-                        ui.add(
-                            Label::new(RichText::new(&file.note).size(11.5).color(p.weak))
-                                .truncate(),
-                        );
+                            });
+                        }
                     });
                 });
         }
@@ -493,10 +445,12 @@ impl RefreshTab {
         });
     }
 
-    /// 运行日志卡片（同样由 app 层的底部面板承载）。
+    /// 运行日志卡片（由 app 层的底部面板承载，面板可拖动改变高度）。
     pub fn log_panel(&mut self, ui: &mut Ui, lang: Lang) {
         let p = Palette::of(ui);
-        glass::card(ui, |ui| {
+        glass::log_grip(ui, p);
+        let height = ui.available_height().max(72.0);
+        glass::card_sized(ui, height, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(t(lang, "运行日志", "Runtime log"))
@@ -512,17 +466,11 @@ impl RefreshTab {
                 });
             });
             ui.add_space(6.0);
-            // 窗口矮的时候日志框收一收，把高度让给文件列表。
-            let compact = ui.ctx().screen_rect().height() < 700.0;
-            let log_height = match (self.logs.is_empty(), compact) {
-                (true, _) => 46.0,
-                (false, true) => 64.0,
-                (false, false) => 108.0,
-            };
+            let body = (ui.available_height() - 20.0).max(28.0);
             glass::inset(ui, |ui| {
                 egui::ScrollArea::vertical()
-                    .max_height(log_height)
-                    .min_scrolled_height(log_height)
+                    .max_height(body)
+                    .min_scrolled_height(body)
                     .stick_to_bottom(true)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {

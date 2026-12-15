@@ -20,6 +20,15 @@ enum Tab {
     Config,
 }
 
+/// 日志面板的最小高度（默认高度按窗口高度换算，见 `update`）。
+const LOG_MIN_H: f32 = 130.0;
+
+/// 日志面板的高度上限：给它上面的文件列表留出足够高度，
+/// 否则列表只剩一条缝，看着像界面坏了。
+fn log_max_height(ctx: &egui::Context) -> f32 {
+    (ctx.screen_rect().height() - 420.0).max(180.0)
+}
+
 pub struct PicedApp {
     pub manager: ConfigManager,
     pub ops: OpsTab,
@@ -314,7 +323,11 @@ impl eframe::App for PicedApp {
                     self.ops.status_bar(ui, &mut self.manager, mode, lang)
                 });
             if self.ops.show_logs {
+                let max_h = log_max_height(ctx);
                 TopBottomPanel::bottom("ops-log")
+                    .resizable(true)
+                    .default_height((ctx.screen_rect().height() * 0.20).clamp(130.0, 220.0))
+                    .height_range(LOG_MIN_H..=max_h)
                     .frame(Frame::none().inner_margin(Margin {
                         left: 6.0,
                         right: 16.0,
@@ -338,7 +351,11 @@ impl eframe::App for PicedApp {
                     self.refresh.status_bar(ui, &mut self.manager, lang)
                 });
             if self.refresh.show_logs {
+                let max_h = log_max_height(ctx);
                 TopBottomPanel::bottom("refresh-log")
+                    .resizable(true)
+                    .default_height((ctx.screen_rect().height() * 0.20).clamp(130.0, 220.0))
+                    .height_range(LOG_MIN_H..=max_h)
                     .frame(Frame::none().inner_margin(Margin {
                         left: 6.0,
                         right: 16.0,
