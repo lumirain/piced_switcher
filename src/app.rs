@@ -32,6 +32,8 @@ pub struct PicedApp {
     icon_tried: bool,
     /// 已下发给系统的标题栏主题，避免每帧重复发送。
     system_theme: Option<bool>,
+    /// 首帧按显示器大小调整一次窗口，之后交给用户自己拖。
+    fit_window_pending: bool,
 }
 
 impl PicedApp {
@@ -53,6 +55,33 @@ impl PicedApp {
             icon: None,
             icon_tried: false,
             system_theme: None,
+            fit_window_pending: true,
+        }
+    }
+
+    /// 首帧按显示器尺寸定窗口：大屏保持 1224×856 的顺手比例，小屏按比例缩小并留出
+    /// 标题栏与任务栏的空间，避免一开就被系统裁掉一截。
+    fn fit_window_to_monitor(&mut self, ctx: &egui::Context) {
+        let Some(monitor) = ctx.input(|i| i.viewport().monitor_size) else {
+            return;
+        };
+        if monitor.x <= 1.0 || monitor.y <= 1.0 {
+            return;
+        }
+        self.fit_window_pending = false;
+        let size = initial_window_size(monitor);
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        if let Some(cmd) = ViewportCommand::center_on_screen(ctx) {
+            ctx.send_viewport_cmd(cmd);
+        }
+    }
+
+    fn ops_mode(&self) -> Option<OpsMode> {
+        match self.tab {
+            Tab::RemoteToPiced => Some(OpsMode::RemoteToPiced),
+            Tab::LocalToPiced => Some(OpsMode::LocalToPiced),
+            Tab::RemoteToLocal => Some(OpsMode::RemoteToLocal),
+            Tab::Refresh | Tab::Config => None,
         }
     }
 
@@ -252,12 +281,41 @@ impl PicedApp {
 
 impl eframe::App for PicedApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if self.fit_window_pending {
+            self.fit_window_to_monitor(ctx);
+        }
         apply_theme(ctx, self.dark_mode);
         glass::paint_background(ctx, self.dark_mode);
         self.sync_titlebar(ctx, frame);
         self.ensure_icon(ctx);
         self.top_bar(ctx);
         self.sidebar(ctx);
+        let lang = self.lang;
+
+        // 三个转换页的底部状态条与日志改成真正的底部面板：位置由 egui 预留，
+        // 中间内容再也不会盖到它们上面。
+        if let Some(mode) = self.ops_mode() {
+            TopBottomPanel::bottom("ops-status")
+                .frame(Frame::none().inner_margin(Margin {
+                    left: 6.0,
+                    right: 16.0,
+                    top: 0.0,
+                    bottom: 12.0,
+                }))
+                .show(ctx, |ui| {
+                    self.ops.status_bar(ui, &mut self.manager, mode, lang)
+                });
+            if self.ops.show_logs {
+                TopBottomPanel::bottom("ops-log")
+                    .frame(Frame::none().inner_margin(Margin {
+                        left: 6.0,
+                        right: 16.0,
+                        top: 0.0,
+                        bottom: 8.0,
+                    }))
+                    .show(ctx, |ui| self.ops.log_panel(ui, self.lang));
+            }
+        }
 
         CentralPanel::default()
             .frame(Frame::none().inner_margin(Margin {
@@ -323,5 +381,61 @@ fn seed_dev_inputs(ops: &mut OpsTab) {
             ops.image_map.insert(base, shown);
         }
         ops.image_dir = Some(root);
+    }
+}
+
+/// 按显示器尺寸算初始窗口大小（单位是 egui 的逻辑点）。
+///
+/// 4K / 高分屏上留一点放大余地，小屏（1366×768 这类）则按屏宽收缩，
+/// 高度至少留出 130pt 给标题栏与任务栏。
+pub fn initial_window_size(monitor: egui::Vec2) -> egui::Vec2 {
+    const PREFERRED: egui::Vec2 = egui::vec2(1224.0, 856.0);
+    const MIN: egui::Vec2 = egui::vec2(920.0, 600.0);
+
+    let room_x = (monitor.x - 80.0).max(MIN.x);
+    let room_y = (monitor.y - 130.0).max(MIN.y);
+    let want_x = PREFERRED.x.max(monitor.x * 0.42);
+    let want_y = PREFERRED.y.max(monitor.y * 0.60);
+
+    egui::vec2(want_x.min(room_x), want_y.min(room_y))
+}
+
+#[cfg(test)]
+mod window_size_tests {
+    use super::initial_window_size;
+    use egui::vec2;
+
+    fn assert_size(actual: egui::Vec2, expected: egui::Vec2) {
+        assert!(
+            (actual.x - expected.x).abs() < 0.5 && (actual.y - expected.y).abs() < 0.5,
+            "实际 {actual:?}，期望 {expected:?}"
+        );
+    }
+
+    #[test]
+    fn keeps_preferred_size_on_common_screens() {
+        assert_size(
+            initial_window_size(vec2(1920.0, 1080.0)),
+            vec2(1224.0, 856.0),
+        );
+        // 1080p@150% 这类逻辑 1720×960 的屏幕：高度得让出标题栏和任务栏。
+        assert_size(
+            initial_window_size(vec2(1720.0, 960.0)),
+            vec2(1224.0, 830.0),
+        );
+        assert_size(
+            initial_window_size(vec2(2560.0, 1440.0)),
+            vec2(1224.0, 864.0),
+        );
+    }
+
+    #[test]
+    fn shrinks_on_small_screens() {
+        let laptop = initial_window_size(vec2(1366.0, 768.0));
+        assert!(
+            laptop.x <= 1286.0 && laptop.y <= 638.0,
+            "笔记本尺寸 {laptop:?}"
+        );
+        assert_size(initial_window_size(vec2(1024.0, 600.0)), vec2(944.0, 600.0));
     }
 }

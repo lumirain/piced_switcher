@@ -30,9 +30,10 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            // 固定初始尺寸，保证每次启动都是同一块画布（用户实机 1223×887 的客户区比例）。
+            // 首帧会按当前显示器大小重新算一次尺寸（见 `PicedApp::fit_window_to_monitor`），
+            // 这里的值只是拿不到显示器信息时的兜底。
             .with_inner_size([1224.0, 856.0])
-            .with_min_inner_size([1000.0, 640.0])
+            .with_min_inner_size([920.0, 600.0])
             .with_icon(icon.unwrap_or_else(|| egui::IconData {
                 rgba: vec![0; 4],
                 width: 1,

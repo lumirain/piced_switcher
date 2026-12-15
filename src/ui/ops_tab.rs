@@ -118,83 +118,92 @@ impl OpsTab {
         );
         ui.add_space(2.0);
 
-        // ---------- 底部状态条（贴底） ----------
-        self.status_bar(ui, manager, mode, lang);
+        // ---------- 工具栏 + 文件列表（状态条 / 日志由 app 层的底部面板承载） ----------
+        // 内容区只占「面板让出的这块」，并且自带裁剪：卡片再高也只会滚动，
+        // 不会画到底部状态条 / 日志上面去。
+        let content_h = ui.available_height().max(0.0);
+        let content_w = ui.available_width();
+        egui::ScrollArea::vertical()
+            .max_height(content_h)
+            .max_width(content_w)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                self.toolbar(ui, manager, mode, lang);
+                let used = ui.min_rect().height();
+                ui.add_space(12.0);
 
-        // ---------- 可折叠日志（贴底，位于状态条之上） ----------
-        if self.show_logs {
-            self.log_panel(ui, lang);
-        }
+                // 卡片高度按实测的工具栏高度倒推，行数多了在卡片内部滚动；
+                // 日志块的高度也预留下来，避免它把卡片挤到滚动区外面。
+                // 状态条与日志都在外层面板里，这里只有一个卡片，直接吃掉剩余高度。
+                let card_h = (content_h - used - 12.0).max(120.0);
+                let list_h = (card_h - 64.0).max(0.0);
+                glass::card_sized(ui, card_h, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(t(lang, "文件列表", "Files"))
+                                .size(14.0)
+                                .strong()
+                                .color(p.text),
+                        );
+                        glass::pill(ui, &format!("{}", self.files.len()), p.accent);
+                        if mode == OpsMode::RemoteToLocal && !self.files.is_empty() {
+                            let local: usize =
+                                self.files.iter().map(|f| f.local_image_count()).sum();
+                            let remote: usize =
+                                self.files.iter().map(|f| f.remote_image_count()).sum();
+                            ui.label(
+                                RichText::new(t(lang, "本地图片", "Local"))
+                                    .size(10.5)
+                                    .color(p.hint),
+                            );
+                            glass::pill(ui, &format!("{local} 张"), p.badge_text);
+                            ui.label(
+                                RichText::new(t(lang, "网络图片", "Remote"))
+                                    .size(10.5)
+                                    .color(p.hint),
+                            );
+                            glass::pill(ui, &format!("{remote} 张"), p.badge_text);
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(t(
+                                    lang,
+                                    "Markdown 文件与图片统计",
+                                    "Markdown files and image stats",
+                                ))
+                                .size(10.5)
+                                .color(p.hint),
+                            );
+                        });
+                    });
+                    ui.add_space(8.0);
 
-        // ---------- 工具栏 ----------
-        self.toolbar(ui, manager, mode, lang);
-
-        ui.add_space(12.0);
-
-        // ---------- 文件列表（填满剩余高度） ----------
-        let reserved = ui.available_height() - 36.0;
-        glass::card(ui, |ui| {
-            ui.set_min_height(reserved.max(140.0));
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(t(lang, "文件列表", "Files"))
-                        .size(14.0)
-                        .strong()
-                        .color(p.text),
-                );
-                glass::pill(ui, &format!("{}", self.files.len()), p.accent);
-                if mode == OpsMode::RemoteToLocal && !self.files.is_empty() {
-                    let local: usize = self.files.iter().map(|f| f.local_image_count()).sum();
-                    let remote: usize = self.files.iter().map(|f| f.remote_image_count()).sum();
-                    ui.label(
-                        RichText::new(t(lang, "本地图片", "Local"))
-                            .size(10.5)
-                            .color(p.hint),
-                    );
-                    glass::pill(ui, &format!("{local} 张"), p.badge_text);
-                    ui.label(
-                        RichText::new(t(lang, "网络图片", "Remote"))
-                            .size(10.5)
-                            .color(p.hint),
-                    );
-                    glass::pill(ui, &format!("{remote} 张"), p.badge_text);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(t(
-                            lang,
-                            "Markdown 文件与图片统计",
-                            "Markdown files and image stats",
-                        ))
-                        .size(10.5)
-                        .color(p.hint),
-                    );
+                    if list_h < 40.0 {
+                        // 连一行都放不下时，只留标题，避免出现半行。
+                        return;
+                    }
+                    egui::ScrollArea::vertical()
+                        .max_height(list_h)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if self.files.is_empty() {
+                                ui.add_space(((list_h - 96.0) * 0.5).max(0.0));
+                                glass::empty_hint(
+                                    ui,
+                                    t(lang, "还没有添加 Markdown 文件", "No Markdown files yet"),
+                                    t(
+                                        lang,
+                                        "点击上方「添加 Markdown」或「添加目录」开始",
+                                        "Use “Add Markdown” or “Add folder” above to begin",
+                                    ),
+                                );
+                            } else {
+                                crate::ui::files_table::show_files_table(ui, &self.files, lang);
+                            }
+                        });
                 });
             });
-            ui.add_space(8.0);
-
-            if self.files.is_empty() {
-                let rest = ui.available_height();
-                ui.add_space((rest * 0.5 - 46.0).max(0.0));
-                glass::empty_hint(
-                    ui,
-                    t(lang, "还没有添加 Markdown 文件", "No Markdown files yet"),
-                    t(
-                        lang,
-                        "点击上方「添加 Markdown」或「添加目录」开始",
-                        "Use “Add Markdown” or “Add folder” above to begin",
-                    ),
-                );
-            } else {
-                let body = ui.available_height() - 4.0;
-                egui::ScrollArea::vertical()
-                    .max_height(body.max(80.0))
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        crate::ui::files_table::show_files_table(ui, &self.files, lang);
-                    });
-            }
-        });
 
         self.poll_events();
         self.export_dialog(ui.ctx(), lang);
@@ -203,6 +212,9 @@ impl OpsTab {
     fn toolbar(&mut self, ui: &mut Ui, manager: &mut ConfigManager, mode: OpsMode, lang: Lang) {
         let p = Palette::of(ui);
         glass::card(ui, |ui| {
+            // 窄窗口下隐去「输出目录 / 目标图床」这类前缀标签，把宽度让给路径与按钮，
+            // 否则右侧那组控件会互相压在一起。
+            let narrow = ui.available_width() < 900.0;
             ui.horizontal(|ui| {
                 if glass::primary_button(ui, t(lang, "添加 Markdown", "Add Markdown")) {
                     self.pick_files(lang);
@@ -264,9 +276,10 @@ impl OpsTab {
                                     )
                                     .to_string()
                                 });
+                            let want = if narrow { 190.0 } else { 260.0 };
                             glass::inset(ui, |ui| {
                                 ui.add_sized(
-                                    [ui.available_width().min(260.0), 16.0],
+                                    [want, 16.0],
                                     egui::Label::new(
                                         RichText::new(text).size(11.0).color(if has_dir {
                                             p.text
@@ -277,14 +290,16 @@ impl OpsTab {
                                     .truncate(),
                                 );
                             });
-                            ui.label(
-                                RichText::new(t(lang, "输出目录", "Output folder"))
-                                    .size(11.5)
-                                    .color(p.weak),
-                            );
+                            if !narrow {
+                                ui.label(
+                                    RichText::new(t(lang, "输出目录", "Output folder"))
+                                        .size(11.5)
+                                        .color(p.weak),
+                                );
+                            }
                         }
                         _ => {
-                            self.profile_picker(ui, manager, lang);
+                            self.profile_picker(ui, manager, lang, narrow);
                         }
                     },
                 );
@@ -293,11 +308,13 @@ impl OpsTab {
             if mode == OpsMode::LocalToPiced {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(t(lang, "本地图片文件夹", "Local image folder"))
-                            .size(11.5)
-                            .color(p.weak),
-                    );
+                    if !narrow {
+                        ui.label(
+                            RichText::new(t(lang, "本地图片文件夹", "Local image folder"))
+                                .size(11.5)
+                                .color(p.weak),
+                        );
+                    }
                     let has_dir = self.image_dir.is_some();
                     let text = self
                         .image_dir
@@ -311,9 +328,10 @@ impl OpsTab {
                             )
                             .to_string()
                         });
+                    let want = if narrow { 240.0 } else { 340.0 };
                     glass::inset(ui, |ui| {
                         ui.add_sized(
-                            [ui.available_width().min(340.0), 16.0],
+                            [want, 16.0],
                             egui::Label::new(RichText::new(text).size(11.0).color(if has_dir {
                                 p.text
                             } else {
@@ -336,7 +354,7 @@ impl OpsTab {
                                 .color(p.hint),
                         );
                     } else {
-                        let count = self.image_map.len();
+                        let count = self.local_image_count();
                         let zh = format!("已收录 {count} 张");
                         let en = format!("{count} images");
                         glass::pill(ui, t(lang, &zh, &en), p.badge_text);
@@ -346,7 +364,7 @@ impl OpsTab {
         });
     }
 
-    fn profile_picker(&mut self, ui: &mut Ui, manager: &ConfigManager, lang: Lang) {
+    fn profile_picker(&mut self, ui: &mut Ui, manager: &ConfigManager, lang: Lang, narrow: bool) {
         let p = Palette::of(ui);
         let profiles = manager.profiles().to_vec();
         let picked = self
@@ -371,6 +389,9 @@ impl OpsTab {
                     );
                 }
             });
+        if narrow {
+            return;
+        }
         ui.add_space(8.0);
         ui.label(
             RichText::new(t(lang, "目标图床", "Target host"))
@@ -379,135 +400,139 @@ impl OpsTab {
         );
     }
 
-    fn status_bar(&mut self, ui: &mut Ui, manager: &mut ConfigManager, mode: OpsMode, lang: Lang) {
+    /// 底部状态条（由 app 层的底部面板承载，尺寸由 egui 负责预留）。
+    pub fn status_bar(
+        &mut self,
+        ui: &mut Ui,
+        manager: &mut ConfigManager,
+        mode: OpsMode,
+        lang: Lang,
+    ) {
         let p = Palette::of(ui);
-        egui::TopBottomPanel::bottom("ops-status")
-            .frame(Frame::none().inner_margin(Margin {
-                left: 0.0,
-                right: 0.0,
-                top: 8.0,
-                bottom: 10.0,
-            }))
-            .show_inside(ui, |ui| {
-                glass::card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let total = self.progress.1.max(self.files.len());
-                        let done = self.progress.0.min(total);
-                        let ratio = if total == 0 {
-                            0.0
-                        } else {
-                            done as f32 / total as f32
-                        };
+        glass::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                let total = self.progress.1.max(self.files.len());
+                let done = self.progress.0.min(total);
+                let ratio = if total == 0 {
+                    0.0
+                } else {
+                    done as f32 / total as f32
+                };
 
-                        // 给右侧按钮预留宽度，避免进度条把按钮挤出可视区。
-                        let actions_width = 430.0;
-                        let bar_width = (ui.available_width() - actions_width).clamp(110.0, 1200.0);
+                // 给右侧按钮预留宽度，避免进度条把按钮挤出可视区。
+                let actions_width = 430.0;
+                let bar_width = (ui.available_width() - actions_width).clamp(110.0, 1200.0);
 
-                        ui.add_sized(
-                            [42.0, 16.0],
-                            egui::Label::new(
-                                RichText::new(format!("{:.0}%", ratio * 100.0))
-                                    .size(11.5)
-                                    .color(p.text),
-                            ),
-                        );
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(bar_width, 14.0),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                glass::progress_bar(ui, ratio, p.dark);
-                            },
-                        );
-                        ui.label(
-                            RichText::new(format!("{done} / {total}"))
-                                .size(11.0)
-                                .color(p.weak),
-                        );
+                ui.add_sized(
+                    [42.0, 16.0],
+                    egui::Label::new(
+                        RichText::new(format!("{:.0}%", ratio * 100.0))
+                            .size(11.5)
+                            .color(p.text),
+                    ),
+                );
+                ui.allocate_ui_with_layout(
+                    egui::vec2(bar_width, 14.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        glass::progress_bar(ui, ratio, p.dark);
+                    },
+                );
+                ui.label(
+                    RichText::new(format!("{done} / {total}"))
+                        .size(11.0)
+                        .color(p.weak),
+                );
 
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if self.running {
-                                if glass::danger_button(ui, t(lang, "取消任务", "Cancel")) {
-                                    if let Some(state) = &self.state {
-                                        let state = state.clone();
-                                        tokio::spawn(async move { state.cancel().await });
-                                    }
-                                }
-                            } else if glass::primary_button(ui, mode.action_label(lang)) {
-                                self.start(manager, lang);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.running {
+                        if glass::danger_button(ui, t(lang, "取消任务", "Cancel")) {
+                            if let Some(state) = &self.state {
+                                let state = state.clone();
+                                tokio::spawn(async move { state.cancel().await });
                             }
-                            if !self.running
-                                && glass::ghost_button(ui, t(lang, "导出 Markdown", "Export"))
-                            {
-                                self.export(manager, lang);
-                            }
-                            let label = if self.show_logs {
-                                t(lang, "隐藏日志", "Hide log")
-                            } else {
-                                t(lang, "显示日志", "Show log")
-                            };
-                            if glass::ghost_button(ui, label) {
-                                self.show_logs = !self.show_logs;
-                            }
-                        });
-                    });
+                        }
+                    } else if glass::primary_button(ui, mode.action_label(lang)) {
+                        self.start(manager, lang);
+                    }
+                    if !self.running && glass::ghost_button(ui, t(lang, "导出 Markdown", "Export"))
+                    {
+                        self.export(manager, lang);
+                    }
+                    let label = if self.show_logs {
+                        t(lang, "隐藏日志", "Hide log")
+                    } else {
+                        t(lang, "显示日志", "Show log")
+                    };
+                    if glass::ghost_button(ui, label) {
+                        self.show_logs = !self.show_logs;
+                    }
                 });
             });
+        });
     }
 
-    fn log_panel(&mut self, ui: &mut Ui, lang: Lang) {
+    /// 运行日志卡片（同样由 app 层的底部面板承载）。
+    pub fn log_panel(&mut self, ui: &mut Ui, lang: Lang) {
         let p = Palette::of(ui);
-        egui::TopBottomPanel::bottom("ops-log")
-            .frame(Frame::none().inner_margin(Margin {
-                left: 0.0,
-                right: 0.0,
-                top: 8.0,
-                bottom: 0.0,
-            }))
-            .show_inside(ui, |ui| {
-                glass::card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(t(lang, "运行日志", "Runtime log"))
-                                .size(12.5)
-                                .strong()
-                                .color(p.text),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if !self.logs.is_empty()
-                                && glass::ghost_button(ui, t(lang, "清空", "Clear"))
-                            {
-                                self.logs.clear();
-                            }
-                        });
-                    });
-                    ui.add_space(6.0);
-                    let log_height = if self.logs.is_empty() { 58.0 } else { 108.0 };
-                    glass::inset(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .max_height(log_height)
-                            .min_scrolled_height(log_height)
-                            .stick_to_bottom(true)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 5.0;
-                                if self.logs.is_empty() {
-                                    ui.label(
-                                        RichText::new(t(
-                                            lang,
-                                            "日志会实时显示在这里。",
-                                            "Logs will appear here in real time.",
-                                        ))
-                                        .size(11.5)
-                                        .color(p.hint),
-                                    );
-                                }
-                                for log in &self.logs {
-                                    ui.label(RichText::new(log).size(11.5).color(p.weak));
-                                }
-                            });
-                    });
+        glass::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(t(lang, "运行日志", "Runtime log"))
+                        .size(12.5)
+                        .strong()
+                        .color(p.text),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if !self.logs.is_empty() && glass::ghost_button(ui, t(lang, "清空", "Clear"))
+                    {
+                        self.logs.clear();
+                    }
                 });
             });
+            ui.add_space(6.0);
+            // 窗口矮的时候日志框收一收，把高度让给文件列表。
+            let compact = ui.ctx().screen_rect().height() < 700.0;
+            let log_height = match (self.logs.is_empty(), compact) {
+                (true, _) => 46.0,
+                (false, true) => 64.0,
+                (false, false) => 108.0,
+            };
+            glass::inset(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(log_height)
+                    .min_scrolled_height(log_height)
+                    .stick_to_bottom(true)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 5.0;
+                        if self.logs.is_empty() {
+                            ui.label(
+                                RichText::new(t(
+                                    lang,
+                                    "日志会实时显示在这里。",
+                                    "Logs will appear here in real time.",
+                                ))
+                                .size(11.5)
+                                .color(p.hint),
+                            );
+                        }
+                        for log in &self.logs {
+                            ui.label(RichText::new(log).size(11.5).color(p.weak));
+                        }
+                    });
+            });
+        });
+    }
+
+    /// 已收录的本地图片数量。索引里每个文件存了两个键（全路径 + 小写文件名），
+    /// 所以按去重后的路径统计，否则 12 张图会显示成 24 张。
+    pub fn local_image_count(&self) -> usize {
+        let mut seen = std::collections::HashSet::new();
+        self.image_map
+            .values()
+            .filter(|path| seen.insert(path.as_str()))
+            .count()
     }
 
     fn selected_profile_label(&self, manager: &ConfigManager, lang: Lang) -> String {

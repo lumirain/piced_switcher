@@ -90,6 +90,40 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
+/// 固定高度的卡片：内部按 `height` 精确排版，避免内容把卡片撑高、盖住底部面板。
+pub fn card_sized<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let p = Palette::of(ui);
+    let shadow = if p.dark {
+        egui::epaint::Shadow {
+            offset: Vec2::new(0.0, 2.0),
+            blur: 10.0,
+            spread: 0.0,
+            color: Palette::alpha(Color32::BLACK, 70),
+        }
+    } else {
+        egui::epaint::Shadow {
+            offset: Vec2::new(0.0, 6.0),
+            blur: 18.0,
+            spread: 0.0,
+            color: p.shadow,
+        }
+    };
+    let inner_h = (height - 32.0).max(0.0);
+    egui::Frame::none()
+        .fill(p.surface)
+        .stroke(Stroke::new(1.0_f32, p.stroke))
+        .rounding(Rounding::same(radius::CARD))
+        .inner_margin(Margin::same(16.0))
+        .shadow(shadow)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.set_min_height(inner_h);
+            ui.set_max_height(inner_h);
+            add(ui)
+        })
+        .inner
+}
+
 /// 卡内凹陷区域（日志、路径、表格底）。
 pub fn inset<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let p = Palette::of(ui);

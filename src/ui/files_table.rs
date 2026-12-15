@@ -7,34 +7,38 @@ use egui::{Color32, Frame, Label, Margin, RichText, Rounding, Ui};
 pub fn show_files_table(ui: &mut Ui, files: &[MarkdownFile], lang: crate::i18n::Lang) {
     let p = Palette::of(ui);
 
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(t(lang, "文件名", "File"))
-                .size(11.0)
-                .color(p.weak),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    // 可视角落太矮时省掉列头，优先把行留给文件本身。
+    let show_header = ui.available_height() > 120.0;
+    if show_header {
+        ui.horizontal(|ui| {
             ui.label(
-                RichText::new(t(lang, "备注", "Note"))
+                RichText::new(t(lang, "文件名", "File"))
                     .size(11.0)
                     .color(p.weak),
             );
-            ui.add_space(24.0);
-            ui.label(
-                RichText::new(t(lang, "状态", "Status"))
-                    .size(11.0)
-                    .color(p.weak),
-            );
-            ui.add_space(16.0);
-            ui.label(
-                RichText::new(t(lang, "图片", "Images"))
-                    .size(11.0)
-                    .color(p.weak),
-            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(t(lang, "备注", "Note"))
+                        .size(11.0)
+                        .color(p.weak),
+                );
+                ui.add_space(24.0);
+                ui.label(
+                    RichText::new(t(lang, "状态", "Status"))
+                        .size(11.0)
+                        .color(p.weak),
+                );
+                ui.add_space(16.0);
+                ui.label(
+                    RichText::new(t(lang, "图片", "Images"))
+                        .size(11.0)
+                        .color(p.weak),
+                );
+            });
         });
-    });
 
-    ui.add_space(4.0);
+        ui.add_space(4.0);
+    }
 
     for (index, file) in files.iter().enumerate() {
         let fill = if index % 2 == 0 {
