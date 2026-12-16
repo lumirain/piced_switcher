@@ -122,6 +122,9 @@ pub struct ConfigPanel {
     initialized: bool,
 }
 
+/// `glass::card` 的内边距合计（上下各 16px）。
+const CARD_PADDING: f32 = 32.0;
+
 impl ConfigPanel {
     pub fn render(&mut self, ui: &mut Ui, manager: &mut ConfigManager, lang: Lang) {
         self.poll_test(ui, lang);
@@ -259,7 +262,7 @@ impl ConfigPanel {
     fn list_column(&mut self, ui: &mut Ui, manager: &mut ConfigManager, lang: Lang) {
         let p = Palette::of(ui);
         let profiles = manager.profiles().to_vec();
-        let height = (ui.available_height() - 8.0).max(260.0);
+        let height = (ui.available_height() - 8.0 - CARD_PADDING).max(220.0);
 
         glass::card(ui, |ui| {
             ui.set_min_height(height);
@@ -393,7 +396,9 @@ impl ConfigPanel {
     // ---------- 右列：编辑表单 ----------
 
     fn form_column(&mut self, ui: &mut Ui, manager: &mut ConfigManager, lang: Lang, p: Palette) {
-        let height = (ui.available_height() - 8.0).max(260.0);
+        // 卡片内边距上下各 16px：`set_min_height` 量的是卡片**内部**高度，
+        // 必须把内边距先扣掉，否则卡片整体会顶出窗口底部，最后一行「已保存…」被裁掉。
+        let height = (ui.available_height() - 8.0 - CARD_PADDING).max(220.0);
         let mut save = false;
         let mut discard = false;
         let mut test = false;
@@ -482,7 +487,37 @@ impl ConfigPanel {
                 });
             }
 
-            let form_height = (ui.available_height() - 64.0).max(160.0);
+            // 底部固定区的「提示语 + 保存结果」先按实际宽度量出高度，滚动区只吃剩下的，
+            // 这样窗口矮 / 提示语折成两行时，最后一行「已保存…」也不会被卡片底边裁掉。
+            let hint_text = t(
+                lang,
+                "Token 等敏感字段会加密保存在程序的 config 目录，不会写入明文配置文件。",
+                "Tokens are encrypted inside the app's config folder, never stored in plain text.",
+            )
+            .to_string();
+            let wrap_width = ui.available_width();
+            let row_gap = ui.spacing().item_spacing.y;
+            let measure = |text: &str, size: f32| -> f32 {
+                ui.fonts(|fonts| {
+                    fonts
+                        .layout(
+                            text.to_string(),
+                            egui::FontId::proportional(size),
+                            p.weak,
+                            wrap_width,
+                        )
+                        .size()
+                        .y
+                })
+            };
+            let hint_h = measure(&hint_text, 10.5);
+            let status_h = match &self.status {
+                Some((text, _)) => measure(text, 11.5) + row_gap,
+                None => 0.0,
+            };
+            // 滚动区之后依次是：行距 + 6 + 提示 + 行距 + 2 + 状态，另留 2px 取整余量。
+            let reserve = row_gap + 6.0 + hint_h + row_gap + 2.0 + status_h + 2.0;
+            let form_height = (ui.available_height() - reserve).max(140.0);
             egui::ScrollArea::vertical()
                 .id_salt("profile-form")
                 .max_height(form_height)
@@ -493,13 +528,9 @@ impl ConfigPanel {
 
             ui.add_space(6.0);
             ui.label(
-                RichText::new(t(
-                    lang,
-                    "Token 等敏感字段会加密保存在程序的 config 目录，不会写入明文配置文件。",
-                    "Tokens are encrypted inside the app's config folder, never stored in plain text.",
-                ))
-                .size(10.5)
-                .color(Palette::alpha(p.weak, 200)),
+                RichText::new(&hint_text)
+                    .size(10.5)
+                    .color(Palette::alpha(p.weak, 200)),
             );
             ui.add_space(2.0);
             if let Some((text, ok)) = &self.status {

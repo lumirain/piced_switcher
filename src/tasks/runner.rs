@@ -568,6 +568,14 @@ pub async fn remote_to_local(
 }
 
 /// 与旧版 `slugify_filename` 一致：取主名并清洗危险字符。
+/// 链接整理上传单张图片时的远端路径。
+///
+/// `{md_stem}` 必须与「本地 → 图床」一致，取去掉 `.md` 后缀的主名；
+/// 早先这里直接传了带后缀的 `file.file_name`，结果上传到 `…/xxx.md/` 目录下。
+fn refresh_remote_name(template: &str, file_name: &str, filename: &str, data: &[u8]) -> String {
+    format_filename(template, &md_stem_for_upload(file_name), filename, data)
+}
+
 fn md_stem_for_upload(file_name: &str) -> String {
     let stem = Path::new(file_name)
         .file_stem()
@@ -1020,7 +1028,7 @@ pub async fn refresh_links(
 
             // ---------- 第二步：上传到目标图床 ----------
             let remote_name =
-                format_filename(&profile.filename_format, &file.file_name, &filename, &data);
+                refresh_remote_name(&profile.filename_format, &file.file_name, &filename, &data);
             state
                 .push_event(TaskEvent::Log(
                     t(
@@ -1925,6 +1933,22 @@ mod refresh_rule_tests {
         // 带 hash / random 的模板每次上传结果不同，无法预估 → 不做跳过判断。
         assert!(preview_remote_name("{y}/{m}/{d}/{hash}{ext}", "post", "Photo.png").is_none());
         assert!(preview_remote_name("", "post", "Photo.png").is_some());
+    }
+
+    #[test]
+    fn refresh_remote_name_uses_stem_without_md_suffix() {
+        // 回归：链接整理上传（本地上传与网络图重传都走这里）曾把「xxx.md」整个塞进 {md_stem}。
+        let name = refresh_remote_name(
+            "{y}/{m}/{d}/{md_stem}/{origin}{ext}",
+            "基于minimind项目的模型训练.md",
+            "image-20261209131702274.png",
+            b"",
+        );
+        assert!(
+            name.ends_with("/基于minimind项目的模型训练/image-20261209131702274.png"),
+            "{name}"
+        );
+        assert!(!name.contains(".md"), "{name}");
     }
 
     #[test]
