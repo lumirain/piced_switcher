@@ -16,16 +16,22 @@ pub const COL_NOTE: f32 = 150.0;
 /// 单元格高度（与行内最高控件对齐）。
 const CELL_H: f32 = 22.0;
 
+/// 链接整理页的备注较长（「上传 13 张，替换 13 处，删除旧图 12 张…」），
+/// 给文件名列设个上限，把右侧各列整体往左拉，备注列拿到剩余宽度，不再被截断。
+pub const COL_NAME_MAX: f32 = 340.0;
+
 /// 计算「首列宽度 + 备注列宽度」：总宽减去定宽列与列间距，剩下的给文件名和备注。
 /// 表头与数据行都调用它，两边的列线才会完全重合。
-pub fn columns_plan(ui: &Ui, fixed: &[f32]) -> (f32, f32) {
+///
+/// `name_max` 限制首列最多占多宽：`f32::INFINITY` 表示首列吃掉全部剩余宽度（备注固定 150）。
+pub fn columns_plan(ui: &Ui, fixed: &[f32], name_max: f32) -> (f32, f32) {
     let gaps = (fixed.len() + 1) as f32 * ui.spacing().item_spacing.x;
     let remaining = ui.available_width() - fixed.iter().sum::<f32>() - gaps;
-    if remaining - COL_NOTE >= 140.0 {
-        (remaining - COL_NOTE, COL_NOTE)
-    } else {
-        (remaining.max(140.0), 0.0)
+    if remaining - COL_NOTE < 140.0 {
+        return (remaining.max(140.0), 0.0);
     }
+    let name_w = (remaining - COL_NOTE).min(name_max).max(140.0);
+    (name_w, (remaining - name_w).max(COL_NOTE))
 }
 
 /// 一个定宽单元格：`right` 为真时内容靠右。
@@ -44,7 +50,7 @@ pub fn cell(ui: &mut Ui, width: f32, right: bool, add: impl FnOnce(&mut Ui)) {
 }
 
 /// 表头行：与数据行完全相同的列宽、内边距与对齐方式。
-pub fn header(ui: &mut Ui, first: &str, columns: &[(&str, f32, bool)], last: &str) {
+pub fn header(ui: &mut Ui, first: &str, columns: &[(&str, f32, bool)], last: &str, name_max: f32) {
     let p = Palette::of(ui);
     let fixed: Vec<f32> = columns.iter().map(|c| c.1).collect();
     Frame::none()
@@ -52,7 +58,7 @@ pub fn header(ui: &mut Ui, first: &str, columns: &[(&str, f32, bool)], last: &st
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                let (name_w, note_w) = columns_plan(ui, &fixed);
+                let (name_w, note_w) = columns_plan(ui, &fixed, name_max);
                 cell(ui, name_w, false, |ui| {
                     ui.label(RichText::new(first).size(11.0).color(p.weak));
                 });
@@ -83,6 +89,7 @@ pub fn show_files_table(ui: &mut Ui, files: &[MarkdownFile], lang: crate::i18n::
                 (t(lang, "状态", "Status"), COL_STATUS, true),
             ],
             t(lang, "备注", "Note"),
+            f32::INFINITY,
         );
         ui.add_space(4.0);
     }
@@ -101,7 +108,8 @@ pub fn show_files_table(ui: &mut Ui, files: &[MarkdownFile], lang: crate::i18n::
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    let (name_width, note_w) = columns_plan(ui, &[COL_IMAGES, COL_STATUS]);
+                    let (name_width, note_w) =
+                        columns_plan(ui, &[COL_IMAGES, COL_STATUS], f32::INFINITY);
                     cell(ui, name_width, false, |ui| {
                         ui.add(Label::new(RichText::new(&file.file_name).size(13.0)).truncate());
                     });
@@ -121,10 +129,13 @@ pub fn show_files_table(ui: &mut Ui, files: &[MarkdownFile], lang: crate::i18n::
                     });
                     if note_w > 0.0 {
                         cell(ui, note_w, false, |ui| {
-                            ui.add(
+                            let resp = ui.add(
                                 Label::new(RichText::new(&file.note).size(12.0).color(p.weak))
                                     .truncate(),
                             );
+                            if !file.note.is_empty() {
+                                resp.on_hover_text(&file.note);
+                            }
                         });
                     }
                 });

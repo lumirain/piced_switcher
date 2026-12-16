@@ -871,9 +871,11 @@ pub async fn refresh_links(
             // ---------- 第一步：拿到图片字节 ----------
             // 网络图片：算出目标路径，与原路径一致就跳过，不下载也不上传。
             let (data, filename, source_host) = if !is_local {
+                // {md_stem} 必须和真正上传时一致：取去掉 .md 后缀的主名，
+                // 否则预估路径会多出 `.md/`，跟原路径对不上，明明同名也要重传一遍。
                 let Some(remote_name) = preview_remote_name(
                     &profile.filename_format,
-                    &file.file_name,
+                    &md_stem_for_upload(&file.file_name),
                     &extract_filename(url, "image/png"),
                 ) else {
                     per_file_failed += 1;
@@ -1923,6 +1925,24 @@ mod refresh_rule_tests {
         // 带 hash / random 的模板每次上传结果不同，无法预估 → 不做跳过判断。
         assert!(preview_remote_name("{y}/{m}/{d}/{hash}{ext}", "post", "Photo.png").is_none());
         assert!(preview_remote_name("", "post", "Photo.png").is_some());
+    }
+
+    #[test]
+    fn preview_name_uses_stem_without_md_suffix() {
+        // 回归：链接整理预估远端路径时曾把「xxx.md」整个塞进 {md_stem}，
+        // 结果所有已传过的图都被当成「路径不一致」重新下载上传。
+        let stem = md_stem_for_upload("基于minimind项目的模型训练.md");
+        let name = preview_remote_name(
+            "{y}/{m}/{d}/{md_stem}/{origin}{ext}",
+            &stem,
+            "image-20261209131702274.png",
+        )
+        .unwrap();
+        assert!(
+            name.ends_with("/基于minimind项目的模型训练/image-20261209131702274.png"),
+            "{name}"
+        );
+        assert!(!name.contains(".md"), "{name}");
     }
 
     #[test]

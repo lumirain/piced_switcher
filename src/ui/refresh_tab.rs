@@ -166,7 +166,7 @@ impl RefreshTab {
 
     fn table(&mut self, ui: &mut Ui, lang: Lang) {
         use crate::ui::files_table::{
-            cell, columns_plan, header, COL_LOCAL_REMOTE, COL_SOURCE, COL_STATUS,
+            cell, columns_plan, header, COL_LOCAL_REMOTE, COL_NAME_MAX, COL_SOURCE, COL_STATUS,
         };
         let p = Palette::of(ui);
         // 可视角落太矮时省掉列头，优先把行留给文件本身。
@@ -184,6 +184,7 @@ impl RefreshTab {
                     (t(lang, "状态", "Status"), COL_STATUS, true),
                 ],
                 t(lang, "备注", "Note"),
+                COL_NAME_MAX,
             );
             ui.add_space(4.0);
         }
@@ -201,8 +202,11 @@ impl RefreshTab {
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        let (name_width, note_w) =
-                            columns_plan(ui, &[COL_LOCAL_REMOTE, COL_SOURCE, COL_STATUS]);
+                        let (name_width, note_w) = columns_plan(
+                            ui,
+                            &[COL_LOCAL_REMOTE, COL_SOURCE, COL_STATUS],
+                            COL_NAME_MAX,
+                        );
                         cell(ui, name_width, false, |ui| {
                             ui.add(
                                 Label::new(RichText::new(&file.file_name).size(13.0)).truncate(),
@@ -240,10 +244,13 @@ impl RefreshTab {
 
                         if note_w > 0.0 {
                             cell(ui, note_w, false, |ui| {
-                                ui.add(
+                                let resp = ui.add(
                                     Label::new(RichText::new(&file.note).size(11.5).color(p.weak))
                                         .truncate(),
                                 );
+                                if !file.note.is_empty() {
+                                    resp.on_hover_text(&file.note);
+                                }
                             });
                         }
                     });
